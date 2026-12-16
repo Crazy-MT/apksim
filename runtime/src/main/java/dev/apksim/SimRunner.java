@@ -268,8 +268,16 @@ public class SimRunner extends RobolectricTestRunner {
     private static ConfigurationStrategy.Configuration withRunnerApplication(ConfigurationStrategy.Configuration c) {
       Class<? extends android.app.Application> chosen = RunnerApplication.chosen;
       Config base = c.get(Config.class);
-      if (chosen == null || base == null || !Config.Builder.isDefaultApplication(base.application())) return c;
-      Config changed = new Config.Builder(base).setApplication(chosen).build();
+      if (base == null) return c;
+      // Providers can cache the screen width before Host.run sets the display.
+      // Apply the device per launch, including when reusing a warm runner.
+      String screen = System.getProperty("apksim.instrument") == null ? System.getProperty("apksim.qualifiers") : null;
+      boolean replaceApp = chosen != null && Config.Builder.isDefaultApplication(base.application());
+      if (!replaceApp && (screen == null || screen.isEmpty())) return c;
+      Config.Builder builder = new Config.Builder(base);
+      if (replaceApp) builder.setApplication(chosen);
+      if (screen != null && !screen.isEmpty()) builder.setQualifiers(screen);
+      Config changed = builder.build();
       java.util.Map<Class<?>, Object> map = new java.util.HashMap<>(c.map());
       map.put(Config.class, changed);
       return new ConfigurationStrategy.Configuration() {
@@ -536,6 +544,10 @@ public class SimRunner extends RobolectricTestRunner {
    * Each entry is {@code {realClassName, shadowClassName, callNativeMethodsByDefault ("1"/"0")}}.
    */
   private static void addLazyShadows(org.robolectric.internal.bytecode.ShadowMap.Builder builder) {
+    if (System.getenv("APKSIM_WEB_PORT") != null) {
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
+          "dev.apksim.ShadowMacWebView", false);
+    }
     for (String[] s : BASE_SHADOWS) {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, s[0], s[1], "1".equals(s[2]));
     }

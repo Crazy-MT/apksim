@@ -27,7 +27,32 @@ public class ShadowSimWindowManagerImpl extends ShadowWindowManagerImpl {
   @Override
   public void addView(View view, ViewGroup.LayoutParams params) {
     super.addView(view, params);
-    if (params instanceof WindowManager.LayoutParams lp && focusable(lp)) focus(view);
+    if (orderBaseWindow(view)) focusTop();
+    else if (params instanceof WindowManager.LayoutParams lp && focusable(lp)) focus(view);
+  }
+
+  // A dialog shown during onCreate/onStart can attach before its activity. Keep the base below
+  // that activity's dialogs without reversing siblings or moving an unrelated activity's windows.
+  private static boolean orderBaseWindow(View view) {
+    if (!(view instanceof com.android.internal.policy.DecorView)) return false;
+    android.app.Activity owner = TestActivities.activityOf(view);
+    if (owner == null || owner.getWindow() == null || owner.getWindow().peekDecorView() != view) return false;
+    List<View> windows = roots();
+    int base = windows.indexOf(view);
+    for (int i = base - 1; i >= 0; --i) {
+      View prior = windows.get(i);
+      if (TestActivities.activityOf(prior) != owner) break;
+      if (prior instanceof com.android.internal.policy.DecorView
+          && prior.getLayoutParams() instanceof WindowManager.LayoutParams lp
+          && lp.type == WindowManager.LayoutParams.TYPE_APPLICATION) {
+        int first = i;
+        while (first > 0 && TestActivities.activityOf(windows.get(first - 1)) == owner) --first;
+        int target = first;
+        reorder(v -> v == view ? 2 * target : 2 * windows.indexOf(v) + 1);
+        return true;
+      }
+    }
+    return false;
   }
 
   @Implementation

@@ -22,6 +22,25 @@ final class NativeBitmaps {
 
   private NativeBitmaps() {}
 
+  // Resolve the real producer target once, on the Java Surface's owning thread.
+  static android.graphics.SurfaceTexture windowTarget(android.view.Surface surface, int[] size) {
+    var texture = dev.apksim.video.VideoSurfaces.textureOf(surface);
+    var view = dev.apksim.video.VideoSurfaces.viewOf(texture);
+    if (view == null) return null;
+    var buffer = dev.apksim.video.VideoSurfaces.bufferSize(texture);
+    size[0] = buffer == null ? view.getWidth() : buffer[0];
+    size[1] = buffer == null ? view.getHeight() : buffer[1];
+    size[2] = bgra() ? 1 : 0;
+    return texture;
+  }
+
+  static void present(android.graphics.SurfaceTexture texture, int width, int height, ByteBuffer pixels) {
+    if (dev.apksim.video.VideoSurfaces.viewOf(texture) == null) return;
+    Bitmap b = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+    b.copyPixelsFromBuffer(pixels);
+    dev.apksim.video.VideoSurfaces.publish(texture, b);
+  }
+
   /**
    * Whether ARGB_8888 pixels run B, G, R, A in memory here: Skia keeps its platform's order (BGRA on macOS), where
    * Android's is R, G, B, A, which is what native code reads and writes.

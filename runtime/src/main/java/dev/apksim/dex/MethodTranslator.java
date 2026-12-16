@@ -3214,11 +3214,30 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/KeyStores", "getDefaultType", "()Ljava/lang/String;", false);
       return;
     }
+    if (opcode == INVOKEVIRTUAL && "javax/crypto/Cipher".equals(ownerName)
+        && "getBlockSize".equals(m.name()) && "()I".equals(m.descriptor())) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Ciphers", "getBlockSize", "(Ljavax/crypto/Cipher;)I", false);
+      return;
+    }
     if (opcode == INVOKEVIRTUAL && "javax/crypto/Cipher".equals(ownerName) && "init".equals(m.name())
-        && ("(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V".equals(m.descriptor())
+        && ("(ILjava/security/Key;)V".equals(m.descriptor())
+            || "(ILjava/security/Key;Ljava/security/AlgorithmParameters;)V".equals(m.descriptor())
+            || "(ILjava/security/Key;Ljava/security/AlgorithmParameters;Ljava/security/SecureRandom;)V".equals(m.descriptor())
+            || "(ILjava/security/cert/Certificate;)V".equals(m.descriptor())
+            || "(ILjava/security/cert/Certificate;Ljava/security/SecureRandom;)V".equals(m.descriptor())
+            || "(ILjava/security/Key;Ljava/security/SecureRandom;)V".equals(m.descriptor())
+            || "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;)V".equals(m.descriptor())
             || "(ILjava/security/Key;Ljava/security/spec/AlgorithmParameterSpec;Ljava/security/SecureRandom;)V".equals(m.descriptor()))) {
       // AES/GCM set up again with the same key and IV, which Android's provider allows and the JDK's refuses (Ciphers).
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Ciphers", "init", "(Ljavax/crypto/Cipher;" + m.descriptor().substring(1), false);
+      return;
+    }
+    // Dart JNI passes JNI internal names to ClassLoader.loadClass on Android.
+    if (opcode == INVOKESTATIC && "com/github/dart_lang/jni/JniPlugin".equals(ownerName)
+        && "setClassLoader".equals(m.name()) && "(Ljava/lang/ClassLoader;)V".equals(m.descriptor())) {
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", "jniClassLoader",
+          "(Ljava/lang/ClassLoader;)Ljava/lang/ClassLoader;", false);
+      mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), false);
       return;
     }
     if (opcode == INVOKESTATIC && "java/lang/System".equals(ownerName) && ("loadLibrary".equals(m.name()) || "load".equals(m.name())

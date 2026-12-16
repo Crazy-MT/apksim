@@ -152,6 +152,8 @@ out:
   if (bytes) (*env)->DeleteLocalRef(env, bytes);
   if (jname) (*env)->DeleteLocalRef(env, jname);
   threw(env, "AAssetManager_open");
+  if (getenv("APKSIM_TRACE_JNI_LOAD"))
+    fprintf(stderr, "[apksim] AAssetManager_open: %s (%lld bytes)\n", a ? "ok" : "missing", a ? (long long)a->length : 0LL);
   return a;
 }
 

@@ -8,6 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/event.h>
+#ifdef APKSIM_INOTIFY
+#include <sys/inotify.h>
+#endif
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -425,9 +428,35 @@ static int s_dup2(int oldfd, int newfd) {
   return dup2(oldfd, newfd);
 }
 
+#ifdef APKSIM_INOTIFY
+// The kqueue adapter uses Linux event masks. Keep its private direct mode out of the guest ABI.
+static int watch_result(int rc) {
+  if (rc < 0) bionic_set_errno(errno);
+  return rc;
+}
+
+static int s_inotify_init1(int flags) {
+  if (flags & ~(IN_NONBLOCK | IN_CLOEXEC)) {
+    bionic_set_errno(EINVAL);
+    return -1;
+  }
+  return watch_result(inotify_init1(flags));
+}
+
+static int s_inotify_init(void) { return s_inotify_init1(0); }
+static int s_add_watch(int fd, const char *path, uint32_t mask) {
+  return watch_result(inotify_add_watch(fd, path, mask));
+}
+static int s_rm_watch(int fd, int wd) { return watch_result(inotify_rm_watch(fd, wd)); }
+#endif
+
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
 static const Entry table[] = {
+#ifdef APKSIM_INOTIFY
+    E("inotify_init", s_inotify_init), E("inotify_init1", s_inotify_init1),
+    E("inotify_add_watch", s_add_watch), E("inotify_rm_watch", s_rm_watch),
+#endif
     E("pipe2", s_pipe2), E("eventfd", s_eventfd), E("read", events_read), E("write", events_write), E("dup2", s_dup2),
     E("epoll_create", s_epoll_create), E("epoll_create1", s_epoll_create1), E("epoll_ctl", s_epoll_ctl),
     E("epoll_wait", s_epoll_wait), E("epoll_pwait", s_epoll_pwait),

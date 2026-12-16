@@ -480,37 +480,7 @@ static int s_cxa_finalize(void *d) { return 0; }
 
 // ---------------------------------------------------------------- dynamic loader (as in ../bionic.c)
 
-static __thread const char *t_dlerror;
-const char *elf_search_dir(void);
-static void *s_dlopen(const char *name, int flags) {
-  if (!name) return RTLD_DEFAULT;
-  const char *b = strrchr(name, '/');
-  b = b ? b + 1 : name;
-  Module *m = elf_loaded(b);
-  if (m) return m;
-  char path[1200], err[256];
-  snprintf(path, sizeof path, "%s/%s", name[0] == '/' ? "" : elf_search_dir(), name[0] == '/' ? name + 1 : name);
-  m = elf_load(path, err, sizeof err);
-  if (m) return m;
-  // A system library: its symbols resolve through the shim, so hand back a harmless handle.
-  return RTLD_DEFAULT;
-}
-static void *s_dlsym(void *h, const char *name) {
-  if (h && h != RTLD_DEFAULT && h != RTLD_NEXT) {
-    void *p = elf_find(h, name);
-    if (p) return p;
-  }
-  void *p = elf_find_global(name);
-  if (!p) p = bionic_lookup(name);
-  if (!p) t_dlerror = "symbol not found";
-  return p;
-}
-static int s_dlclose(void *h) { return 0; }
-static const char *s_dlerror(void) {
-  const char *e = t_dlerror;
-  t_dlerror = NULL;
-  return e;
-}
+#include "../guest_dl.h"
 static int s_dladdr(const void *a, Dl_info *i) {
   Module *m = elf_module_for(a);
   if (!m) return dladdr(a, i);
@@ -559,7 +529,7 @@ static const Entry table[] = {
     E("setjmp", _setjmp), E("sigsetjmp", _setjmp), E("_setjmp", _setjmp),
     E("longjmp", _longjmp), E("siglongjmp", _longjmp), E("_longjmp", _longjmp),
     E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("fprintf", s_fprintf),
-    E("vfprintf", s_vfprintf), E("eglGetCurrentContext", s_null),
+    E("vfprintf", s_vfprintf),
     E("__system_property_get", s_system_property_get), E("__system_property_find", s_system_property_find), E("__system_property_read_callback", s_system_property_read_callback),
     E("android_get_device_api_level", s_api_level), E("android_set_abort_message", s_set_abort_message),
     E("android_fdsan_exchange_owner_tag", s_noop), E("android_fdsan_close_with_tag", close), E("android_fdsan_get_owner_tag", s_zero),
@@ -585,6 +555,40 @@ static const Entry table[] = {
     E("dl_iterate_phdr", s_dl_iterate_phdr),
 };
 
+// A pure C JVM need not export the C++ allocation ABI. Resolve just these common
+// functions from the system C++ runtime when the APK and process lack them.
+static void *host_cxx;
+static void open_cxx(void) { host_cxx = dlopen("libstdc++.so.6", RTLD_NOW | RTLD_LOCAL); }
+
+// The Linux image ships Mesa for headless rendering. The JVM loads GLES locally,
+// so its symbols are normally absent from the default dynamic linker scope.
+static void *host_egl, *host_gles;
+// Surfaceless Mesa provides pbuffers instead of Android window surfaces.
+static unsigned (*choose_config)(void *, const int *, void **, int, int *);
+static void *(*egl_proc)(const char *);
+static unsigned offscreen_config(void *display, const int *attrs, void **out, int size, int *count) {
+  int copy[129];
+  if (attrs) {
+    for (int i=0; i<128; i+=2) {
+      copy[i]=attrs[i];
+      if (attrs[i]==0x3038) return choose_config(display, copy, out, size, count);
+      int value=attrs[i+1];
+      if (attrs[i]==0x3033 && value!=-1 && (value & 4)) value=(value & ~4) | 1;
+      copy[i+1]=value;
+    }
+  }
+  return choose_config(display, attrs, out, size, count);
+}
+#include "window_egl.h"
+static void open_graphics(void) {
+  host_egl = dlopen("libEGL.so.1", RTLD_NOW | RTLD_LOCAL);
+  if (host_egl) {
+    choose_config=dlsym(host_egl,"eglChooseConfig");
+    egl_proc=dlsym(host_egl,"eglGetProcAddress");
+  }
+  host_gles = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
+}
+
 static void *host_libz;
 static void open_libz(void) { host_libz = dlopen("libz.so.1", RTLD_NOW | RTLD_LOCAL); }
 
@@ -599,8 +603,29 @@ void *bionic_lookup(const char *name) {
   for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
     if (!strcmp(table[i].name, name)) return table[i].fn;
   }
+  if (!strncmp(name,"ANativeWindow_",14) || (!strncmp(name, "egl", 3) && name[3] >= 'A' && name[3] <= 'Z') ||
+      (!strncmp(name, "gl", 2) && name[2] >= 'A' && name[2] <= 'Z')) {
+    static pthread_once_t graphics_once = PTHREAD_ONCE_INIT;
+    pthread_once(&graphics_once, open_graphics);
+    void *handle = name[0] == 'e' ? host_egl : host_gles;
+    void *symbol = handle ? dlsym(handle, name) : NULL;
+    if (choose_config && host_gles && egl_proc && getenv("EGL_PLATFORM") &&
+        !strcmp(getenv("EGL_PLATFORM"),"surfaceless")) {
+      void *guest = window_lookup(name);
+      if (guest) return guest;
+    }
+    if (symbol) return symbol;
+    if (egl_proc && (!strcmp(name,"eglCreateImageKHR") || !strcmp(name,"eglDestroyImageKHR") ||
+                     !strcmp(name,"glEGLImageTargetTexture2DOES"))) return egl_proc(name);
+  }
   void *p = dlsym(RTLD_DEFAULT, name);
   if (p) return p;
+  if (!strcmp(name, "_Znwm") || !strcmp(name, "_Znam") || !strcmp(name, "_ZdlPv")
+      || !strcmp(name, "_ZdaPv") || !strcmp(name, "__cxa_pure_virtual")) {
+    static pthread_once_t cxx_once = PTHREAD_ONCE_INIT;
+    pthread_once(&cxx_once, open_cxx);
+    if (host_cxx) return dlsym(host_cxx, name);
+  }
   // libz.so is a system library for the loader (is_system_lib), but a Temurin JVM keeps its zlib private, so
   // RTLD_DEFAULT has none of its symbols (issue 148: inflate/deflate fell to the stubs, SIGILL in a Rust SDK). Look in the
   // host's own libz, opened once; zlib exports nothing else, so asking it for any other name is harmless.

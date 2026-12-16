@@ -55,7 +55,7 @@ typedef struct Module {
   int missing_cap;
   // JNI_OnLoad has run: at the app's first System.load/loadLibrary of this library, as ART runs it, whether or not
   // the library was already in the process as another's DT_NEEDED (the linker never runs it).
-  int jni_onload_done;
+  int jni_onload_state;  // 0 new, 1 running or loaded, -1 failed
 } Module;
 
 // Bounds of the address range all loaded ELF code lives in; read by the JNI bridge's assembly.
@@ -68,6 +68,7 @@ void elf_set_move_shared_data(int on);  // --move-shared-data
 #endif
 Module *elf_modules(void);
 Module *elf_loaded(const char *basename);
+int elf_is_system_lib(const char *name);
 Module *elf_module_for(const void *addr);
 void *elf_find(Module *m, const char *name);
 void *elf_find_global(const char *name);

@@ -414,8 +414,15 @@ static int make_anonymous(uintptr_t from, size_t len) {
 static void load_segment(uintptr_t base, const Phdr *p, const uint8_t *file, int fd, size_t page) {
   uintptr_t seg = base + p->vaddr, end = seg + p->filesz;
 #ifdef __APPLE__
+  int map_file_pages = (p->flags & 1) && !(p->flags & 2);
+#else
+  // Android's read-only data must survive MADV_DONTNEED. Dart drops
+  // snapshot pages after startup and expects the kernel to refault them
+  // from the ELF file. On anonymous copies the same advice returns zeros.
+  int map_file_pages = (p->flags & 7) == 4;
+#endif
   uintptr_t from = (seg + page - 1) & ~(page - 1), to = end & ~(page - 1);
-  if ((p->flags & 1) && !(p->flags & 2) && p->offset % page == p->vaddr % page && to > from) {
+  if (map_file_pages && p->offset % page == p->vaddr % page && to > from) {
     off_t at = (off_t)(p->offset + (from - seg));
     if (mmap((void *)from, to - from, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd, at) != MAP_FAILED) {
       memcpy((void *)seg, file + p->offset, from - seg);
@@ -425,7 +432,6 @@ static void load_segment(uintptr_t base, const Phdr *p, const uint8_t *file, int
     // A failed MAP_FIXED may have taken the range's old mapping with it.
     mmap((void *)from, to - from, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
   }
-#endif
   memcpy((void *)seg, file + p->offset, p->filesz);
 }
 
@@ -868,7 +874,7 @@ static int move_eh_frame(const Module *m, const uint8_t *file, size_t file_size,
 }
 #endif
 
-static int is_system_lib(const char *n) {
+int elf_is_system_lib(const char *n) {
   static const char *sys[] = {"libc.so", "libm.so", "libdl.so", "liblog.so", "libandroid.so", "libEGL.so", "libGLESv1_CM.so",
                               "libGLESv2.so", "libGLESv3.so", "libOpenSLES.so", "libjnigraphics.so", "libz.so", "libstdc++.so",
                               "libmediandk.so", "libaaudio.so", "libnativewindow.so", NULL};
@@ -1091,7 +1097,7 @@ Module *elf_load(const char *path, char *err, size_t errlen) {
   for (const uint64_t *e = d; e[0] != DT_NULL; e += 2) {
     if (e[0] != DT_NEEDED) continue;
     const char *dep = m->strtab + e[1];
-    if (is_system_lib(dep) || elf_loaded(dep)) continue;
+    if (elf_is_system_lib(dep) || elf_loaded(dep)) continue;
     char dep_path[1200];
     snprintf(dep_path, sizeof dep_path, "%s/%s", search_dir, dep);
     if (!elf_load(dep_path, err, errlen)) {  // err says why; same outcome as on a device.

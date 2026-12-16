@@ -4,6 +4,15 @@ import java.nio.file.Path;
 
 /** Target of rewritten System/Runtime library-loading calls from app code. */
 public final class Natives {
+  public static ClassLoader jniClassLoader(ClassLoader parent) {
+    if (parent == null) return null;
+    return new ClassLoader(parent) {
+      @Override public Class<?> loadClass(String name) throws ClassNotFoundException {
+        return parent.loadClass(name.replace('/', '.'));
+      }
+    };
+  }
+
   private Natives() {}
 
   /**

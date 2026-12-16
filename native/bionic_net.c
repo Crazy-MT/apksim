@@ -396,6 +396,12 @@ static ssize_t net_recvfrom(int fd, void *b, size_t n, int flags, void *a, sockl
   return r;
 }
 
+// Android FORTIFY passes the destination capacity before the message flags.
+static ssize_t net_recvfrom_chk(int fd, void *b, size_t n, size_t capacity, int flags, void *a, socklen_t *alen) {
+  if (n > capacity) abort();
+  return net_recvfrom(fd, b, n, flags, a, alen);
+}
+
 // Android's msghdr and cmsghdr: lengths are size_t where BSD's are int and socklen_t.
 typedef struct { void *name; socklen_t namelen; struct iovec *iov; size_t iovlen; void *control; size_t controllen; int flags; } AMsgHdr;
 typedef struct { size_t len; int level, type; } ACmsgHdr;
@@ -582,6 +588,7 @@ static const NetEntry net_table[] = {
     {"socket", net_socket}, {"socketpair", net_socketpair}, {"close", net_close}, {"bind", net_bind},
     {"connect", net_connect}, {"accept", net_accept}, {"getsockname", net_getsockname},
     {"getpeername", net_getpeername}, {"send", net_send}, {"sendto", net_sendto}, {"sendmsg", net_sendmsg},
+    {"__recvfrom_chk", net_recvfrom_chk},
     {"recv", net_recv}, {"recvfrom", net_recvfrom}, {"recvmsg", net_recvmsg}, {"setsockopt", net_setsockopt},
     {"getsockopt", net_getsockopt}, {"poll", net_poll}, {"inet_pton", net_inet_pton},
     {"inet_ntop", net_inet_ntop}, {"getaddrinfo", net_getaddrinfo}, {"freeaddrinfo", net_freeaddrinfo},

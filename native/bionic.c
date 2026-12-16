@@ -937,6 +937,19 @@ typedef struct {
 static pthread_mutex_t g_dual_mu = PTHREAD_MUTEX_INITIALIZER;
 static DualMap g_dual[64];
 
+// Preserve host permissions and update the Android errno pointer even when callers cache it.
+static int s_mprotect(void *addr, size_t len, int prot) {
+  int rc = mprotect(addr, len, prot);
+  if (rc != 0) {
+    int error = errno;
+    if (getenv("APKSIM_LOG_PROTECTION_FAILURES"))
+      fprintf(stderr, "[apksim] mprotect failed: length=%zu prot=%d host_errno=%d android_errno=%d\n",
+              len, prot, error, d2a_errno(error));
+    set_errno(error);
+  }
+  return rc;
+}
+
 static void *s_mmap(void *addr, size_t len, int prot, int flags, int fd, off_t off) {
   int d = flags & 3;
   if (flags & 0x10) d |= MAP_FIXED;
@@ -1417,37 +1430,7 @@ static int s_cxa_atexit(void (*f)(void *), void *a, void *d) { return 0; }
 static int s_cxa_thread_atexit(void (*f)(void *), void *a, void *d) { return 0; }
 
 // dynamic loader, for libraries that look things up themselves
-static __thread const char *t_dlerror;
-static void *s_dlopen(const char *name, int flags) {
-  if (!name) return RTLD_DEFAULT;
-  const char *b = strrchr(name, '/');
-  b = b ? b + 1 : name;
-  Module *m = elf_loaded(b);
-  if (m) return m;
-  char path[1200], err[256];
-  extern const char *elf_search_dir(void);
-  snprintf(path, sizeof path, "%s/%s", name[0] == '/' ? "" : elf_search_dir(), name[0] == '/' ? name + 1 : name);
-  m = elf_load(path, err, sizeof err);
-  if (m) return m;
-  // A system library: its symbols resolve through the shim, so hand back a harmless handle.
-  return RTLD_DEFAULT;
-}
-static void *s_dlsym(void *h, const char *name) {
-  if (h && h != RTLD_DEFAULT && h != RTLD_NEXT) {
-    void *p = elf_find(h, name);
-    if (p) return p;
-  }
-  void *p = elf_find_global(name);
-  if (!p) p = bionic_lookup(name);
-  if (!p) t_dlerror = "symbol not found";
-  return p;
-}
-static int s_dlclose(void *h) { return 0; }
-static const char *s_dlerror(void) {
-  const char *e = t_dlerror;
-  t_dlerror = NULL;
-  return e;
-}
+#include "guest_dl.h"
 typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } ADlInfo;
 static int s_dladdr(const void *a, ADlInfo *i) {
   Module *m = elf_module_for(a);
@@ -1520,7 +1503,7 @@ static const Entry table[] = {
     E("stat", s_stat), E("lstat", s_lstat), E("fstat", s_fstat), E("fstatat", s_fstatat), E("stat64", s_stat), E("lstat64", s_lstat), E("fstat64", s_fstat),
     E("open", s_open), E("__open_2", s_open_2), E("open64", s_open), E("openat", s_openat), E("__openat_2", s_openat_2), E("lseek64", s_lseek64), E("malloc_usable_size", s_malloc_usable_size), E("fcntl", s_fcntl), E("ioctl", s_ioctl),
     E("readdir", s_readdir), E("fwrite", s_fwrite), E("__fwrite_chk", s_fwrite_chk), E("fputs", s_fputs), E("fputc", s_fputc), E("fflush", s_fflush), E("ferror", s_ferror),
-    E("mmap", s_mmap), E("mmap64", s_mmap), E("mremap", s_mremap), E("madvise", s_madvise), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
+    E("mprotect", s_mprotect), E("mmap", s_mmap), E("mmap64", s_mmap), E("mremap", s_mremap), E("madvise", s_madvise), E("sysconf", s_sysconf), E("getauxval", s_getauxval),
     E("clock_gettime", s_clock_gettime), E("syscall", s_syscall), E("prctl", s_prctl),
     E("sigaction", s_sigaction), E("signal", s_signal), E("sigemptyset", s_sigemptyset), E("sigfillset", s_sigfillset), E("sigaddset", s_sigaddset),
     E("sigdelset", s_sigdelset), E("sigprocmask", s_sigprocmask), E("pthread_sigmask", s_sigprocmask),

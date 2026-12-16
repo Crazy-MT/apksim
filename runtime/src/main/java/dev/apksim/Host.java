@@ -433,6 +433,7 @@ public class Host {
         lastFinished = null;  // only the exit line needs it, once nothing is left
         List<View> roots = rootViews();
         syncWindowPositions(roots);
+        ShadowMacWebView.sync(roots);
         // A frame is drawn at a vsync (the Choreographer's, which this turn ran) or when none is pending (a window dirtied
         // outside a traversal: a TextureView's picture). Not on a turn between: input dispatched at a turn's start
         // dirties the window at once, and drawing it then drew a frame the pending vsync drew again (a slow drag drew

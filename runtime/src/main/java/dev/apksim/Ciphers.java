@@ -20,6 +20,59 @@ import javax.crypto.spec.GCMParameterSpec;
 public final class Ciphers {
   private Ciphers() {}
 
+  // Conscrypt reports the RSA input limit. SunJCE reports zero, which
+  // stalls Android callers that advance by getBlockSize() after doFinal.
+  // Only remember a byte count, never key material or the input.
+  private static final java.util.Map<Cipher,Integer> rsaSizes =
+      java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+  private static void rememberSize(Cipher cipher, int mode) {
+    if (!"RSA/ECB/PKCS1Padding".equalsIgnoreCase(cipher.getAlgorithm())
+        || cipher.getBlockSize()!=0 || !"SunJCE".equals(cipher.getProvider().getName())) return;
+    int bytes = cipher.getOutputSize(0);
+    boolean encrypt = mode == Cipher.ENCRYPT_MODE || mode == Cipher.WRAP_MODE;
+    rsaSizes.put(cipher, encrypt ? Math.max(0, bytes - 11) : bytes);
+  }
+
+  public static int getBlockSize(Cipher cipher) {
+    int size = cipher.getBlockSize();
+    return size == 0 ? rsaSizes.getOrDefault(cipher, 0) : size;
+  }
+
+  public static void init(Cipher cipher, int mode, Key key) throws InvalidKeyException {
+    cipher.init(mode, key);
+    rememberSize(cipher, mode);
+  }
+
+  public static void init(Cipher cipher, int mode, Key key, SecureRandom random) throws InvalidKeyException {
+    cipher.init(mode, key, random);
+    rememberSize(cipher, mode);
+  }
+
+  public static void init(Cipher cipher, int mode, Key key, java.security.AlgorithmParameters params)
+      throws InvalidKeyException, InvalidAlgorithmParameterException {
+    cipher.init(mode, key, params);
+    rememberSize(cipher, mode);
+  }
+
+  public static void init(Cipher cipher, int mode, Key key, java.security.AlgorithmParameters params, SecureRandom random)
+      throws InvalidKeyException, InvalidAlgorithmParameterException {
+    cipher.init(mode, key, params, random);
+    rememberSize(cipher, mode);
+  }
+
+  public static void init(Cipher cipher, int mode, java.security.cert.Certificate cert)
+      throws InvalidKeyException {
+    cipher.init(mode, cert);
+    rememberSize(cipher, mode);
+  }
+
+  public static void init(Cipher cipher, int mode, java.security.cert.Certificate cert, SecureRandom random)
+      throws InvalidKeyException {
+    cipher.init(mode, cert, random);
+    rememberSize(cipher, mode);
+  }
+
   public static void init(Cipher cipher, int mode, Key key, AlgorithmParameterSpec params)
       throws InvalidKeyException, InvalidAlgorithmParameterException {
     try {
@@ -29,6 +82,7 @@ public final class Ciphers {
       cipher.init(mode, key, other((GCMParameterSpec) params));
       cipher.init(mode, key, params);
     }
+    rememberSize(cipher, mode);
   }
 
   public static void init(Cipher cipher, int mode, Key key, AlgorithmParameterSpec params, SecureRandom random)
@@ -40,6 +94,7 @@ public final class Ciphers {
       cipher.init(mode, key, other((GCMParameterSpec) params), random);
       cipher.init(mode, key, params, random);
     }
+    rememberSize(cipher, mode);
   }
 
   private static boolean reusedGcmIv(InvalidAlgorithmParameterException e, int mode, AlgorithmParameterSpec params) {
