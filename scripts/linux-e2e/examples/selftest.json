@@ -1,0 +1,12 @@
+[
+  {"activity":"dev.apksim.launchpriority.High"},
+  {"visible":{"text":"Ready"}},
+  {"tapNode":{"desc":"open-page"}},
+  {"webVisible":"#go"},
+  {"webText":"Continue"},
+  {"webClick":"#go"},
+  {"webText":"Completed"},
+  {"visible":{"text":"Callback received"}},
+  {"screen":true},
+  {"webScreen":true}
+]

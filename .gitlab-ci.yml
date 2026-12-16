@@ -1,0 +1,17 @@
+include:
+  - local: scripts/linux-e2e/gitlab.yml
+
+apksim_linux_e2e:
+  extends: .apksim_e2e
+  rules:
+    - if: '$APP_APK || $E2E_PLAN'
+    - when: never
+
+apksim_linux_selftest:
+  extends: .apksim_e2e
+  variables:
+    APKSIM_SELF_TEST_ONLY: "1"
+  rules:
+    - if: '$APP_APK || $E2E_PLAN'
+      when: never
+    - when: on_success

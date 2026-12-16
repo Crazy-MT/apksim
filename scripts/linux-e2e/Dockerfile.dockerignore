@@ -1,0 +1,10 @@
+**
+!native/
+!native/**
+!runtime/src/main/**
+!runtime/stubs/**
+!scripts/linux-e2e/*.py
+!scripts/linux-e2e/compile.sh
+!scripts/linux-e2e/fixture/**
+!scripts/linux-e2e/examples/selftest.json
+!testapks/launch-priority/launch-priority.apk

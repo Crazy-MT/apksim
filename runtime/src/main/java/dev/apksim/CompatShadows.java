@@ -66,7 +66,7 @@ public final class CompatShadows {
   public static class ShadowSimCompatibility extends ShadowCompatibility {
     @Implementation
     protected static boolean isChangeEnabled(long id) {
-      return decide(id, ShadowCompatibility::isChangeEnabled);
+      return decide(id, change -> ShadowCompatibility.isChangeEnabled(change));
     }
   }
 

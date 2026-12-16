@@ -1,0 +1,8 @@
+[
+  {"visible":{"class":"android.webkit.WebView"}},
+  {"webVisible":"#b"},
+  {"webText":"Web render test"},
+  {"webClick":"#b"},
+  {"webVisible":"#b"},
+  {"webScreen":true}
+]

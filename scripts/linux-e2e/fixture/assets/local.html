@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<button id="go">Continue</button>
+<script>
+document.querySelector('#go').onclick = function () {
+  if (typeof Demo.hidden !== 'undefined') return;
+  this.textContent = 'Completed';
+  Demo.done('Callback received');
+};
+</script>
