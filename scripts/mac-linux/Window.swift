@@ -46,10 +46,24 @@ class Display:NSImageView {
 // blocks network resources as well as non-blank top-level navigations.
 let onlineWeb=CommandLine.arguments.contains("APKSIM_MAC_WEB=1") && CommandLine.arguments.contains("bridge")
 let webTest = !onlineWeb && ProcessInfo.processInfo.environment["APKSIM_LOCAL_WEB_TEST"]=="1"
-let webDomains=(ProcessInfo.processInfo.environment["APKSIM_WEB_DOMAINS"] ?? "")
-    .lowercased().split(separator:",").map(String.init).filter {
-        $0.range(of:"^[a-z0-9-]+([.][a-z0-9-]+)+$",options:.regularExpression) != nil
+// Use the same origins for navigation and WebKit subresources. An invalid
+// non-empty list must never silently switch the window to unrestricted HTTPS.
+func httpsPatterns(online: Bool, domains: String?) -> [String] {
+    guard online else { return [] }
+    let list = (domains ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    if list.isEmpty { return ["^https://[a-z0-9.-]+(:443)?/"] }
+    var patterns = [String]()
+    for entry in list.lowercased().components(separatedBy: ",") {
+        let domain = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard domain.range(of: "^[a-z0-9-]+([.][a-z0-9-]+)+$", options: .regularExpression) != nil else {
+            fputs("Invalid APKSIM_WEB_DOMAINS entry; HTTPS blocked for this window\n", stderr)
+            return []
+        }
+        patterns.append("^https://([a-z0-9-]+[.])*" + domain.replacingOccurrences(of: ".", with: "[.]") + "(:443)?/")
     }
+    return patterns
+}
+let webPatterns = httpsPatterns(online: onlineWeb, domains: ProcessInfo.processInfo.environment["APKSIM_WEB_DOMAINS"])
 let webStore=WKWebsiteDataStore.nonPersistent()
 var pages=[Int:Page]()
 func decoded(_ s:Substring)->String {
@@ -60,7 +74,8 @@ func allowed(_ url:URL)->Bool {
     if url.absoluteString=="about:blank" {return true}
     guard onlineWeb, url.scheme=="https",url.user==nil,url.password==nil,
           url.port==nil || url.port==443,let host=url.host?.lowercased() else{return false}
-    return webDomains.contains{host==$0 || host.hasSuffix("."+$0)}
+    let origin = "https://" + host + "/"
+    return webPatterns.contains { origin.range(of: $0, options: .regularExpression) != nil }
 }
 final class PageHandler:NSObject,WKScriptMessageHandler {
     weak var page:Page?
@@ -83,17 +98,8 @@ final class Page:NSObject,WKNavigationDelegate {
         super.init()
         let block:[String:Any]=["trigger":["url-filter":".*"],"action":["type":"block"]]
         var rules=[block]
-        let patterns=onlineWeb ? webDomains.map {
-            "^https://([a-z0-9-]+[.])*"+$0.replacingOccurrences(of:".",with:"[.]")+"(:443)?/"
-        } : []
-        for pattern in ["^about:blank","^data:","^blob:"] + patterns {
+        for pattern in ["^about:blank","^data:","^blob:"] + webPatterns {
             rules.append(["trigger":["url-filter":pattern],"action":["type":"ignore-previous-rules"]])
-        }
-        if onlineWeb {
-            // CDN images can be served by a different site from the document.
-            // Keep script, navigation and XHR permissions separate.
-            rules.append(["trigger":["url-filter":"^https://[a-z0-9.-]+[.][a-z]+/","resource-type":["image","font","style-sheet"]],
-                          "action":["type":"ignore-previous-rules"]])
         }
         let json=String(decoding:try! JSONSerialization.data(withJSONObject:rules),as:UTF8.self)
         WKContentRuleListStore.default().compileContentRuleList(forIdentifier:"APKSimWeb-"+String(onlineWeb),encodedContentRuleList:json){[weak self] rules,err in

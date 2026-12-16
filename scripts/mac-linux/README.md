@@ -44,9 +44,20 @@ another terminal with the same APKSIM_CONTAINER setting.
 Only run trusted APKs. Set APKSIM_ONLINE=1 to enable Docker bridge networking and the
 macOS WebKit bridge. This allows real app requests. Terminal and Docker logs may contain
 app data. Keep logs private. The WebKit host uses an ephemeral website data store.
-Set APKSIM_WEB_DOMAINS to a comma-separated list of trusted DNS suffixes for HTTPS
-documents, scripts and requests. The default list is empty. HTTPS images, fonts and
-style sheets can load across domains in online mode. This list only affects WebKit.
+Online mode allows HTTPS pages and resources on the standard port by default.
+No domain configuration is required. For example
+
+```bash
+APKSIM_ONLINE=1 scripts/mac-linux/run.sh /path/to/app.apk
+```
+
+Optionally set `APKSIM_WEB_DOMAINS=example.org,example.net` to restrict WebKit to
+these domains and their subdomains, including scripts, requests, images, fonts and
+stylesheets. Include required CDN domains. An empty value uses the default.
+A malformed entry blocks HTTPS for that window. Restart the window after changes.
+This setting only affects WebKit. It does not enable networking in offline mode.
+Run `python3 scripts/mac-linux/tests/web_policy.py` to test navigation with synthetic pages.
+
 The bridge supports a subset of WebView, including bundled asset documents and annotated
 public void callbacks with string arguments. External payment apps and end-to-end
 transactions have not been verified.

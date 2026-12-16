@@ -48,14 +48,15 @@ work/mac-linux/Keypad "$(command -v docker)"
 
 只运行可信 APK。设置 `APKSIM_ONLINE=1` 会启用 Docker 桥接网络和 macOS WebKit，应用可以向真实服务发送请求。终端和 Docker 日志可能包含应用数据，请勿公开分享。
 
-WebKit 使用临时网站数据存储。通过 `APKSIM_WEB_DOMAINS` 设置受信任的 HTTPS 域名后缀，多个后缀用英文逗号分隔，默认列表为空。下面的示例域名需要替换为应用实际使用的可信域名。
+联网模式默认允许通过标准端口 443 加载 HTTPS 网页和资源，无需填写域名。WebKit 使用临时网站数据存储。
 
 ```bash
-APKSIM_ONLINE=1 APKSIM_WEB_DOMAINS=example.org,example.net \
-  scripts/mac-linux/run.sh /path/to/app.apk
+APKSIM_ONLINE=1 scripts/mac-linux/run.sh /path/to/app.apk
 ```
 
-域名列表仅约束 WebKit 中的 HTTPS 文档、脚本和请求。联网模式允许跨域加载 HTTPS 图片、字体和样式表。应用自身的网络请求不受此列表限制。
+需要限制网页访问范围时，可设置 `APKSIM_WEB_DOMAINS=example.org,example.net`。设置后，WebKit 只允许列表中的域名及其子域名加载 HTTPS 网页、脚本、请求、图片、字体和样式表。请同时列出需要的 CDN 域名。留空使用默认行为，列表中有无效条目时该窗口会阻止 HTTPS。修改后需重新启动窗口。
+
+此配置只影响 WebKit，不限制应用自身的联网请求，也不会开启离线模式的网络。运行 `python3 scripts/mac-linux/tests/web_policy.py` 可以用模拟页面检查导航规则。
 
 目前仅支持部分 Android WebView 功能，包括加载 APK 内置网页，以及调用带有 `@JavascriptInterface` 注解、参数均为字符串的 `public void` 方法。外部支付应用跳转和完整交易流程尚未验证。
 
