@@ -10,6 +10,8 @@ Your app is on screen ~0.2–0.5 s after you press Enter, renders at up to 120 f
 
 **Full documentation, features, guides and reference: [apksim.web.app](https://apksim.web.app)**
 
+**Linux ARM64 + macOS window** · [简体中文](scripts/mac-linux/README.zh-CN.md) · [English](scripts/mac-linux/README.md)
+
 ## Quick start
 
 ```bash

@@ -1,5 +1,7 @@
 # Linux ARM64 runtime with a macOS window
 
+English · [简体中文](README.zh-CN.md)
+
 This experimental path runs a single ARM64 APK in Docker and presents JPEG frames in AppKit.
 It uses Mesa softpipe on the CPU. The host window forwards mouse, scroll and keyboard events.
 Flutter Debug and release applications can use the native EGL window bridge. Compatibility
