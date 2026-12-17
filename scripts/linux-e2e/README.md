@@ -51,3 +51,41 @@ To test the native Linux mutex and stack guard implementation, use the native im
 ```bash
 docker run --rm -i --network none --entrypoint python3 apksim-e2e:local - < scripts/linux-e2e/tests/bionic.py
 ```
+
+## Flutter semantics
+
+Rebuild both the Java runtime and the runner. If using the ARM guest on x86,
+rebuild the native image first. See the [example plan](examples/flutter-semantics.json)
+and [sample page](tests/flutter/main.dart). Flutter commands opt into accessibility
+without touch exploration. Native dialogs and WebViews keep their existing commands.
+
+- `flutterVisible` waits for a visible semantic node and counts as an assertion.
+- `flutterTap` clicks a unique match. A wrapper may have one actionable descendant.
+- `flutterFill` takes `selector` and `value`. It waits for focus and replaces the
+  field contents with up to 1024 characters. Assert the app's response afterwards.
+- `flutterScroll` takes `selector` and `direction` (forward or backward), one step per call.
+- `flutterScreen: true` waits for a fresh surface frame after a Flutter action,
+  allows up to two seconds (eight under QEMU) for animations to settle and saves NN-app.png.
+  The counter is process-wide. Video can advance it and a no-op can time out.
+  Keep explicit assertions and inspect important screenshots. Use screen for static pages.
+- `flutterTree: true` saves depth, bounds and properties in NN-flutter.json.
+  Password text, description and hint are omitted. Other content and screenshots
+  may still be sensitive. Use synthetic data.
+
+Selectors combine exact matches for text (value or, when empty, description),
+label (description), hint, identifier (Semantics.identifier), class (Android class),
+and boolean enabled, editable, clickable, scrollable and checked. Ambiguous actions
+fail. Only semantics exposed by modern FlutterView in the top accessible window are
+available. Merged, excluded, unbuilt or custom-painted widgets may have no node.
+
+Use the sample as lib/main.dart in a standalone Flutter project with a texture-mode
+FlutterActivity. Build its ARM64 APK, then run the positive and negative checks:
+
+```bash
+python3 scripts/linux-e2e/tests/flutter/check.py /path/to/probe.apk "work/semantics-$(date +%s)"
+```
+
+For slow graphics under QEMU, set APKSIM_FLUTTER_SOFTWARE=1 to request software
+rendering with Impeller off via the launch intent. This is opt-in. A hybrid host or
+cached engine can ignore these FlutterActivity extras. The report records the
+request, not a detected renderer.

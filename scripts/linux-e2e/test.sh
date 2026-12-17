@@ -16,6 +16,7 @@ network=none
 if [[ ${APKSIM_ONLINE:-0} == 1 ]]; then network=bridge; fi
 cid=$(docker create --init --network "$network" --cap-drop ALL --security-opt no-new-privileges \
     --shm-size=256m --memory="${APKSIM_MEMORY:-4g}" --pids-limit=512 \
+    -e APKSIM_FLUTTER_SOFTWARE="${APKSIM_FLUTTER_SOFTWARE:-0}" \
     -e APKSIM_PROFILE="${APKSIM_PROFILE:-lite}" -e APKSIM_WEB_DOMAINS="${APKSIM_WEB_DOMAINS:-}" \
     -e APKSIM_ONLINE="${APKSIM_ONLINE:-0}" -e FAILURE_SCREEN="${FAILURE_SCREEN:-0}" \
     "${APKSIM_IMAGE:-apksim-e2e:local}")

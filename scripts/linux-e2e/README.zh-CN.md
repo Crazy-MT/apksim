@@ -86,3 +86,43 @@ APKSIM_IMAGE=apksim-e2e:arm-on-x86 APKSIM_PROFILE=hd \
 ```bash
 docker run --rm -i --network none --entrypoint python3 apksim-e2e:local - < scripts/linux-e2e/tests/bionic.py
 ```
+
+## Flutter 控件操作
+
+使用包含新版 Java 运行时和 run.py 的镜像。兼容模式需要先重建原生镜像，再用它构建 ARM64 兼容镜像。仅替换用例文件无法升级旧镜像。
+
+[完整用例](examples/flutter-semantics.json) 针对[独立测试页](tests/flutter/main.dart)。首次使用 Flutter 指令时开启 Android 无障碍语义发布，等待 Flutter 更新，无需打开读屏或修改目标 APK。原生弹窗继续用 visible 和 tapNode，WebView 使用 web 系列。
+
+```json
+[
+  {"flutterVisible":{"text":"等待提交"}},
+  {"flutterTree":true},
+  {"flutterFill":{"selector":{"hint":"输入昵称","editable":true},"value":"云端 123"}},
+  {"flutterTap":{"identifier":"save"}},
+  {"flutterVisible":{"text":"已提交 云端 123"}},
+  {"flutterScreen":true}
+]
+```
+
+| 指令 | 行为 |
+| --- | --- |
+| flutterVisible | 等待至少一个可见节点匹配，可作为最终断言 |
+| flutterScreen | true，最近一次 Flutter 操作后等待新画面并短暂等待动画稳定，保存 NN-app.png |
+| flutterTree | 将当前顶层窗口的 Flutter 语义节点保存到 NN-flutter.json，含层级深度、状态和像素范围 |
+| flutterTap | 对唯一匹配项执行语义点击 |
+| flutterFill | 在获得焦点后替换文本，空字符串用于清空，最多 1024 个字符 |
+| flutterScroll | 指定 selector 和 direction，方向为 forward 或 backward，每次滚动一步 |
+
+选择器字段按精确相等组合匹配。text 优先读取文本值，空时读取无障碍描述。label 为无障碍描述，hint 为提示，identifier 对应 Semantics.identifier，class 为 Android 无障碍类名。enabled、editable、clickable、scrollable、checked 使用布尔值。checked 仅用于可勾选控件。操作目标必须唯一且启用。若目标是包裹控件的语义容器，会在其可见子树中寻找唯一可操作项。遇到歧义会失败，避免误点。点击、输入和滚动后应断言应用状态。
+
+仅支持通过现代 FlutterView 发布的语义。被合并、排除、尚未构建或只绘制在画布上的控件可能无法单独定位。未发布语义的页面可用原有像素断言。不要在用例中写入凭据。仅在需要时保存语义树，密码字段的文本、描述和提示会被省略，普通字段、页面文案和截图仍可能包含敏感信息。
+
+运行回归测试时，在独立 Flutter 示例项目使用上述 main.dart，Android 入口采用 FlutterActivity 的 texture 渲染模式。构建 ARM64 APK 后运行下方命令，输出目录需为新目录。脚本还会验证重复匹配、禁用按钮、无效选择器及缺少末尾断言的失败结果。
+
+```bash
+python3 scripts/linux-e2e/tests/flutter/check.py /path/to/probe.apk "work/semantics-$(date +%s)"
+```
+
+云端 QEMU 如果显示滞后，可以用 APKSIM_FLUTTER_SOFTWARE=1 请求启动入口开启软件渲染、关闭 Impeller。默认关闭此选项。仅在入口读取 FlutterActivity 的 Intent 参数且引擎支持软件渲染时有效。预热引擎和混合应用可能忽略它。result.json 的 flutter_software_requested 记录请求，不能单独证明引擎采用了该模式。
+
+flutterScreen 使用进程内的 Surface 帧计数，检测最近一次 Flutter 操作之后是否有新帧，再观察帧更新直到画面短暂静止，原生模式最多观察两秒，QEMU 最多八秒。没有产生新画面的操作可能超时。视频、多窗口或异步加载会影响判断，仍需用 flutterVisible 断言预期状态，重要视觉验收还要核对截图。只需要当前静态画面时用 screen。

@@ -283,6 +283,7 @@ public class Host {
           // frame) or the redraws a stream asks for, and not what is typed (passwords, pasted tokens): only its length.
           String shown = cmd.args[0].equals("type") ? "type (" + (String.join(" ", cmd.args).length() - 5) + " characters)"
               : cmd.args[0].equals("autofill") && cmd.args.length > 2 && cmd.args[1].equals("fill") ? "autofill fill (" + cmd.args[2].length() + " characters)"
+              : cmd.args[0].equals("flutter") ? "flutter"
               : cmd.args[0].equals("type64") ? "type64 (" + (cmd.args.length > 1 ? cmd.args[1].length() : 0) + " Base64 characters)"
               : cmd.args[0].equals("devpush") && cmd.args.length > 1 ? "devpush " + cmd.args[1] + " (" + (cmd.args.length > 2 ? cmd.args[2].length() : 0) + " characters)"
               : cmd.args[0].equals("system") && cmd.args.length > 2 && (cmd.args[1].equals("deliver") || cmd.args[1].equals("result") || cmd.args[1].equals("bind") || cmd.args[1].equals("broadcast"))
@@ -1367,6 +1368,11 @@ public class Host {
     Intent intent = category.isEmpty() ? new Intent()
         : new Intent(Intent.ACTION_MAIN).addCategory("android.intent.category." + category);
     String pkg = System.getProperty("apksim.package");
+    if ("1".equals(System.getenv("APKSIM_FLUTTER_SOFTWARE"))) {
+      // FlutterActivity reads both extras before creating its engine.
+      intent.putExtra("enable-software-rendering", true);
+      intent.putExtra("enable-impeller", false);
+    }
     return intent.setComponent(new ComponentName(pkg, System.getProperty("apksim.startActivity")));
   }
 
@@ -2980,6 +2986,7 @@ public class Host {
         pendingScript.add(new SimWindow.Event(SimWindow.UP, at[0], at[1], 0));
         return "tapped " + at[0] + "," + at[1];
       }
+      case "flutter" -> { return FlutterNodes.command(a); }
       case "nodes" -> {
         // The windows accessibility reports (none a touch-modal or full-screen window covers); `nodes all`: every one.
         // `nodes tree [all] [ids]`: every node with its depth, class, id and flags (Nodes.tree), for scripts/crawl.py;

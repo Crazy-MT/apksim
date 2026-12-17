@@ -273,6 +273,12 @@ no use restriction is enforced.
 `record` without a Mac window (headless, Linux) writes Motion-JPEG `.avi` (`MjpegRecorder`, 30 fps, Android's JPEG
 encoder); with a window `.mov` H.264, or `.avi` if the file name says so. Configuration changes recreate activities as on a device (state not in
 `rememberSaveable`/`onSaveInstanceState` resets). A command that throws answers `error: ...` instead of ending the app.
+`flutter tree` enables accessibility for this process and returns Flutter virtual nodes in depth-first order as JSON.
+`flutter frames` reads the process-wide count of published surface frames.
+`flutter visible|tap|fill|forward|backward BASE64` takes UTF-8 JSON with a selector and, for fill, a value.
+See FlutterNodes and scripts/linux-e2e/run.py. A pending target can be polled. On `focus ID` send the same
+fill request with "focus" set to ID after the next frame. Never replay a completed action. The main thread
+resolves and acts in one turn. The control log omits the payload.
 Every answer is one line (`Control.oneLine`: line breaks become `; `), as every client reads one line per command.
 `nodes tree [all]` (every accessibility node with depth, class, id and flags, records split by U+001E: what `scripts/crawl.py`
 hashes and taps),

@@ -19,9 +19,10 @@ GUEST = "aarch64" if ARM_ON_X86 else platform.machine()
 
 APK = Path("/input/app.apk")
 OUT = Path("/reports")
-OPS = {"activity", "visible", "tapNode", "tap", "type", "back", "swipe", "pixel", "screen",
+FLUTTER = {"flutterVisible", "flutterTap", "flutterFill", "flutterScroll", "flutterTree", "flutterScreen"}
+OPS = FLUTTER | {"activity", "visible", "tapNode", "tap", "type", "back", "swipe", "pixel", "screen",
        "webVisible", "webClick", "webText", "webScreen", "wait"}
-CHECKS = {"activity", "visible", "pixel", "webVisible", "webText"}
+CHECKS = {"flutterVisible", "activity", "visible", "pixel", "webVisible", "webText"}
 
 
 class Failure(Exception):
@@ -61,6 +62,7 @@ def matches(node, selector):
 
 class Session:
     def __init__(self):
+        self.before_flutter_action = None
         self.proc = self.writer = self.web = None
         self.device = {"lite": "1.25", "fast": "1.5", "hd": "2"}[os.getenv("APKSIM_PROFILE", "lite")]
 
@@ -111,7 +113,76 @@ class Session:
         with Image.open(name) as image:
             return image.convert("RGB")
 
+    async def flutter_step(self, op, value, index):
+        if op == "flutterScreen":
+            require(value is True, "Expected flutterScreen: true")
+            # Semantics may update before the raster thread publishes the corresponding pixels.
+            # Require a new surface frame after an action, then allow short animations to settle.
+            baseline = self.before_flutter_action
+            while True:
+                frame = int(await self.command("flutter frames"))
+                if frame > (baseline if baseline is not None else 0):
+                    break
+                await asyncio.sleep(.15)
+            # A render already in flight can belong to an older semantic state.
+            # Drain queued frames even if the first one predates the assertion.
+            quiet = 2.5 if ARM_ON_X86 else .4
+            end = time.monotonic() + (8 if ARM_ON_X86 else 2)
+            stable = time.monotonic()
+            while time.monotonic() < end:
+                await asyncio.sleep(.2)
+                current = int(await self.command("flutter frames"))
+                if current != frame:
+                    stable = time.monotonic()
+                    frame = current
+                elif time.monotonic() - stable >= quiet:
+                    break
+            await self.shot(OUT / f"{index:02}-app.png")
+            return
+        if op == "flutterTree":
+            require(value is True, "Expected flutterTree: true")
+            while True:
+                nodes = json.loads(await self.command("flutter tree"))
+                if nodes:
+                    (OUT / f"{index:02}-flutter.json").write_text(
+                        json.dumps(nodes, ensure_ascii=False, indent=2), encoding="utf-8")
+                    return
+                await asyncio.sleep(.15)
+
+        require(isinstance(value, dict), "Expected Flutter selector")
+        action = op.removeprefix("flutter").lower()
+        request = {"selector": value}
+        if op == "flutterFill":
+            require(set(value) == {"selector", "value"} and isinstance(value["value"], str)
+                    and len(value["value"]) <= 1024, "Expected flutterFill selector and value")
+            request = dict(value)
+        elif op == "flutterScroll":
+            require(set(value) == {"selector", "direction"} and value["direction"] in ("forward", "backward"),
+                    "Expected flutterScroll selector and direction")
+            request = {"selector": value["selector"]}
+            action = value["direction"]
+        selector = request["selector"]
+        strings = {"text", "label", "hint", "identifier", "class"}
+        flags = {"enabled", "editable", "clickable", "scrollable", "checked"}
+        require(isinstance(selector, dict) and selector and all(
+            (k in strings and isinstance(v, str) and v) or (k in flags and type(v) is bool)
+            for k, v in selector.items()), "Invalid Flutter selector")
+        while True:
+            if op != "flutterVisible":
+                self.before_flutter_action = int(await self.command("flutter frames"))
+            result = await self.command("flutter " + action + " " + pack(json.dumps(request)))
+            if result == "ok":
+                return
+            if result.startswith("focus ") and op == "flutterFill" and "focus" not in request:
+                request["focus"] = result.split()[1]
+            elif result != "pending":
+                reason = result if result in {"ambiguous", "disabled", "unsupported", "changed", "rejected"} else "invalid response"
+                raise Failure("Flutter " + action + ": " + reason)
+            await asyncio.sleep(.15)
+
     async def step(self, op, value, index):
+        if op in FLUTTER:
+            return await self.flutter_step(op, value, index)
         if op == "type":
             require(isinstance(value, str) and 0 < len(value) < 1024, "Invalid input text")
             await self.command("type64 " + pack(value))
@@ -180,6 +251,8 @@ async def run():
     start = time.monotonic()
     suite = ET.Element("testsuite", name="APKSim")
     meta = {"arch": GUEST, "network": os.getenv("APKSIM_ONLINE") == "1", "steps": []}
+    if os.getenv("APKSIM_FLUTTER_SOFTWARE") == "1":
+        meta["flutter_software_requested"] = True
     if ARM_ON_X86:
         meta.update(host=platform.machine(), emulator="qemu-user")
     session = None
@@ -196,7 +269,7 @@ async def run():
                 "Unknown or malformed step")
         names = [next(iter(s)) for s in steps]
         last_action = max((i for i, n in enumerate(names) if n in
-                           {"tap", "tapNode", "type", "swipe", "back", "webClick"}), default=-1)
+                           {"tap", "tapNode", "type", "swipe", "back", "webClick", "flutterTap", "flutterFill", "flutterScroll"}), default=-1)
         require(any(n in CHECKS for n in names[last_action + 1:]), "Missing final assertion")
         session = Session()
         meta["density"] = session.device
