@@ -1,0 +1,14 @@
+[
+  {"flutterVisible":{"text":"等待提交"}},
+  {"flutterTree":true},
+  {"flutterVisible":{"text":"不可用","enabled":false}},
+  {"flutterFill":{"selector":{"hint":"输入昵称","editable":true},"value":"云端 123"}},
+  {"flutterTap":{"identifier":"save"}},
+  {"flutterVisible":{"text":"已提交 云端 123"}},
+  {"flutterScreen":true},
+  {"flutterScroll":{"selector":{"scrollable":true},"direction":"forward"}},
+  {"flutterVisible":{"text":"完成"}},
+  {"flutterTap":{"text":"完成"}},
+  {"flutterVisible":{"text":"已完成"}},
+  {"flutterScreen":true}
+]

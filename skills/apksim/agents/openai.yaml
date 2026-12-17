@@ -1,0 +1,4 @@
+interface:
+  display_name: "APKSim Android 验收"
+  short_description: "在 Linux 云主机运行 Android 和 Flutter APK 自动化验收并检查截图"
+  default_prompt: "使用 $apksim 在云主机执行 Flutter 控件自检，并核对截图和测试报告。"
