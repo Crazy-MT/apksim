@@ -59,12 +59,30 @@ app_acceptance:
 | screen / webScreen | true，分别保存 Android 画面和网页截图，二者没有合成 |
 | wait | 0 至 10000 毫秒。优先用状态断言等待 |
 
-启动限时 60 秒，每步限时 15 秒。最后一次操作后必须有断言，单纯点击或截图不会通过。报告中的序号与 JSON 顺序一致。首次失败停止执行，后续步骤标记跳过。result.json 记录架构、网络、分辨率倍率、APK 和用例 SHA-256、耗时及失败位置。默认不上传完整日志和控件树。FAILURE_SCREEN=1 可在连接仍可用时保存失败截图。截图可能含业务数据，请控制产物访问权限。
+原生模式启动限时 60 秒，每步限时 15 秒。最后一次操作后必须有断言，单纯点击或截图不会通过。报告中的序号与 JSON 顺序一致。首次失败停止执行，后续步骤标记跳过。result.json 记录架构、网络、分辨率倍率、APK 和用例 SHA-256、耗时及失败位置。默认不上传完整日志和控件树。FAILURE_SCREEN=1 可在连接仍可用时保存失败截图。截图可能含业务数据，请控制产物访问权限。
 
 ## 隔离和边界
 
-- ARM64 原生包使用 Linux ARM64 执行器。x86_64 需要对应的原生库，运行前会校验常规 lib/ 目录。此版本在 Linux ARM64 容器验证，未验证原生 x86_64 Runner。镜像复用固定版本 APKSim 的框架依赖，重新编译本仓库的 Java 运行时和 ELF 加载器。渲染使用 Mesa CPU。没有使用 Mac 画面转发。
+- 原生模式按宿主机架构检查 APK 的 lib/ 目录。Linux ARM64 和 x86_64 均已通过内置自检，部分应用的 JNI 初始化仍可能失败。镜像复用固定版本 APKSim 的框架依赖，重新编译本仓库的 Java 运行时和 ELF 加载器。渲染使用 Mesa CPU。没有使用 Mac 画面转发。
 - 默认 APKSIM_PROFILE=lite，另有 fast 和 hd。各档分别为 480×1040、576×1248、768×1664。默认内存限制 APKSIM_MEMORY=4g。可设置 APKSIM_IMAGE 指定本地镜像标签。
 - 测试容器默认使用 --network none，每次运行独立，结束后删除。APKSIM_ONLINE=1 允许真实联网。APKSIM_WEB_DOMAINS 可选，用逗号分隔域名及其子域名范围，仅对 Chromium 的 HTTPS 请求有效，不限制 APK 自身的联网。默认拒绝 HTTP、非标准端口及网页 WebSocket。不要给不可信代码、外部 MR 或未知 APK 使用有 Docker 权限的 Runner。
 - 网页步骤存在时才启用 Chromium。支持部分 Android WebView 行为，包括 APK 内置 HTML、JavaScript 求值和已注册的字符串回调。Android 截图不包含 Chromium 的 DOM。原生可见性判断不等于像素无遮挡，Flutter 自绘元素也不保证有语义节点。用可观察的状态断言验证操作结果。
 - 该链路没有模拟真实支付、短信、第三方应用跳转或全部系统行为。请在独立测试环境验证相应业务。保留真机验收。
+
+## 在 Linux x86_64 云主机运行 ARM64 应用
+
+先用上面的 build.sh 构建标准 amd64 镜像。如果 APK 包含 arm64-v8a 库，可以显式选择独立的兼容镜像。QEMU 在容器内执行 ARM64 JVM 和原生库，Python 和 Chromium 仍在 x86_64 上运行。无需给容器特权或配置宿主机 binfmt。
+
+```bash
+scripts/linux-e2e/arm-on-x86/build.sh
+APKSIM_IMAGE=apksim-e2e:arm-on-x86 APKSIM_PROFILE=hd \
+  scripts/linux-e2e/test.sh /path/to/app.apk /path/to/plan.json "work/arm-$(date +%s)"
+```
+
+如使用自定义镜像，构建时用 APKSIM_BASE_IMAGE 指定同一源码版本的原生镜像，用 APKSIM_IMAGE 指定新的输出镜像名。默认 GitLab 作业仍走原生模式。兼容模式启动限时 300 秒，单步限时 165 秒，主线程无响应限时 150 秒。报告中 host 表示宿主机，arch 表示应用执行架构，emulator 表示模拟器。此模式通过只代表 APK 的 ARM64 版本通过。
+
+用原生镜像单独验证互斥锁和栈保护接口。
+
+```bash
+docker run --rm -i --network none --entrypoint python3 apksim-e2e:local - < scripts/linux-e2e/tests/bionic.py
+```

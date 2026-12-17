@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /usr/bin/qemu-aarch64-static /opt/java/openjdk/bin/java -XX:ActiveProcessorCount=3 -XX:TieredStopAtLevel=1 -XX:+UseSerialGC "$@"

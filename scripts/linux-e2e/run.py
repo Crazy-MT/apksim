@@ -13,6 +13,10 @@ from zipfile import ZipFile
 from PIL import Image
 from web import Browser, pack
 
+# Only the optional cross-ABI image installs the ARM64 JVM and this wrapper.
+ARM_ON_X86 = platform.machine() == "x86_64" and os.getenv("APKSIM_JAVA") == "/usr/local/bin/java-arm"
+GUEST = "aarch64" if ARM_ON_X86 else platform.machine()
+
 APK = Path("/input/app.apk")
 OUT = Path("/reports")
 OPS = {"activity", "visible", "tapNode", "tap", "type", "back", "swipe", "pixel", "screen",
@@ -30,7 +34,7 @@ def require(condition, message):
 
 
 def inspect_apk():
-    arch = platform.machine()
+    arch = GUEST
     abi = {"aarch64": "arm64-v8a", "x86_64": "x86_64"}.get(arch)
     require(abi, "Unsupported runner architecture")
     with ZipFile(APK) as z:
@@ -65,9 +69,10 @@ class Session:
         if web:
             self.web = Browser(os.getenv("APKSIM_ONLINE") == "1", os.getenv("APKSIM_WEB_DOMAINS", ""))
             env["APKSIM_WEB_PORT"] = await self.web.start()
+        options = ["--anr-timeout", "150"] if ARM_ON_X86 else []
         with open("/tmp/engine.log", "wb") as log:
             self.proc = await asyncio.create_subprocess_exec(
-                "apksim", "--headless", "--locale", "zh-CN", "--device", "384x832@" + self.device,
+                "apksim", "--headless", *options, "--locale", "zh-CN", "--device", "384x832@" + self.device,
                 "--control", "7451", str(APK), env=env, stdin=asyncio.subprocess.DEVNULL,
                 stdout=log, stderr=log)
         while True:
@@ -174,7 +179,9 @@ class Session:
 async def run():
     start = time.monotonic()
     suite = ET.Element("testsuite", name="APKSim")
-    meta = {"arch": platform.machine(), "network": os.getenv("APKSIM_ONLINE") == "1", "steps": []}
+    meta = {"arch": GUEST, "network": os.getenv("APKSIM_ONLINE") == "1", "steps": []}
+    if ARM_ON_X86:
+        meta.update(host=platform.machine(), emulator="qemu-user")
     session = None
     steps = []
     index, op = 0, "launch"
@@ -194,13 +201,13 @@ async def run():
         session = Session()
         meta["density"] = session.device
         meta["plan_sha256"] = hashlib.sha256(Path("/input/plan.json").read_bytes()).hexdigest()
-        await asyncio.wait_for(session.start(any(n.startswith("web") for n in names)), 60)
+        await asyncio.wait_for(session.start(any(n.startswith("web") for n in names)), 300 if ARM_ON_X86 else 60)
         case.set("time", "%.3f" % (time.monotonic() - since))
         for index, item in enumerate(steps, 1):
             op, value = next(iter(item.items()))
             since = time.monotonic()
             case = ET.SubElement(suite, "testcase", name=f"{index:03} {op}", classname="APKSim")
-            async with asyncio.timeout(15):
+            async with asyncio.timeout(165 if ARM_ON_X86 else 15):
                 await session.step(op, value, index)
                 require(await session.command("ping") == "pong", "Lost control connection")
                 if session.web and session.web.errors:

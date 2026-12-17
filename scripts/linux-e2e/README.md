@@ -13,7 +13,8 @@ scripts/linux-e2e/test.sh /path/to/app.apk /path/to/plan.json work/check-02
 The image builds the Java runtime and native loader from source against a pinned APKSim
 base. The first build downloads dependencies. Tests default to an isolated, offline
 container. Use an empty report directory. The runner needs no macOS services or display.
-Run ARM64 APKs on Linux ARM64. Native x86_64 execution has not been validated.
+The native runner uses the host ABI. The built-in Android and Chromium self-test passes
+on Linux x86_64 and ARM64. Individual SDKs may still fail during JNI initialization.
 
 The root GitLab pipeline defaults to a self-test. Supply both APP_APK and E2E_PLAN as
 paths available to a trusted Linux Shell Runner to test an application. Set APKSIM_RUNNER_TAG
@@ -25,3 +26,28 @@ See [the self-test](examples/selftest.json) for native and Chromium assertions a
 End each journey with a state check. Screenshots are separate for native and web content.
 WebView coverage is partial. APKSIM_ONLINE=1 permits real traffic. APKSIM_WEB_DOMAINS only
 limits browser requests. Use trusted inputs and avoid secrets in tests and artifacts.
+
+## Run an ARM64 app on a Linux x86_64 host
+
+Build the standard amd64 image above first. For an APK with arm64-v8a libraries,
+you can explicitly select a second image. QEMU runs the ARM64 JVM and native libraries
+inside the container. Python and Chromium stay on x86_64. No host binfmt setup or
+privileged container is required.
+
+```bash
+scripts/linux-e2e/arm-on-x86/build.sh
+APKSIM_IMAGE=apksim-e2e:arm-on-x86 APKSIM_PROFILE=hd \
+  scripts/linux-e2e/test.sh /path/to/app.apk /path/to/plan.json "work/arm-$(date +%s)"
+```
+
+Use APKSIM_BASE_IMAGE to select a custom native image and APKSIM_IMAGE to name
+the separate output image. Use matching source revisions. The default GitLab job
+continues to run natively. Emulation allows 300 seconds for startup and 165 seconds
+per step, with a 150-second ANR timeout. The JSON report identifies the host,
+guest arch and emulator. A pass here only verifies the ARM64 variant of the APK.
+
+To test the native Linux mutex and stack guard implementation, use the native image.
+
+```bash
+docker run --rm -i --network none --entrypoint python3 apksim-e2e:local - < scripts/linux-e2e/tests/bionic.py
+```

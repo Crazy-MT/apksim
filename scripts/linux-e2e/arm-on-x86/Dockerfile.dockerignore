@@ -1,0 +1,5 @@
+**
+!native/
+!native/**
+!scripts/linux-e2e/run.py
+!scripts/linux-e2e/arm-on-x86/java-arm

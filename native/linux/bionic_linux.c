@@ -29,6 +29,13 @@
 
 #ifdef __x86_64__
 void *elf_tls_get_addr(void *index);
+
+// Some x86_64 Android objects import a global canary instead of using TLS.
+// Keep it independent of the host stack protector and stable across threads.
+static uintptr_t guest_guard;
+__attribute__((constructor)) static void init_guest_guard(void) {
+  if (getentropy(&guest_guard, sizeof guest_guard) != 0) abort();
+}
 #endif
 
 // ---------------------------------------------------------------- Android-only
@@ -330,21 +337,15 @@ static void *s_null(void) { return NULL; }
 // These must be glibc's own entry points, not wrappers: setjmp returns twice into its caller's frame.
 
 // ---------------------------------------------------------------- pthread
-// Android's pthread_mutex_t is 40 bytes and pthread_attr_t 56; glibc's are 48 and 64 on arm64 (on x86_64 they match,
-// so glibc's functions take Android's mutexes and attributes as they are). On arm64 each such object holds a pointer
-// to a real glibc one, made on first use, which also handles Android's all-zero static initialisers, as ../bionic.c
-// does on macOS. Condition variables are boxed the same way on both, for alignment (below); rwlocks and barriers use
-// 32-bit atomics in glibc and stay glibc's own.
+// Android static recursive and error-check mutexes encode their type in the
+// first word. glibc interprets those bits as a locked mutex even on x86_64,
+// where the object sizes match. Box mutexes and conditions on both ABIs.
 typedef struct { _Atomic(void *) host; } Shell;
 
 // Android's mutexes and condition variables are only int-aligned, while an atomic pointer must be 8-byte aligned:
 // 40 bytes leave an aligned slot.
 static inline Shell *shell_of(void *object) { return (Shell *)(((uintptr_t)object + 7) & ~7UL); }
 static inline int is_static_init(void *p) { return (uintptr_t)p < 0x100000; }
-
-#ifdef __aarch64__
-
-
 
 static pthread_mutex_t *host_mutex(void *m) {
   Shell *s = shell_of(m);
@@ -354,7 +355,8 @@ static pthread_mutex_t *host_mutex(void *m) {
   pthread_mutexattr_t a;
   pthread_mutexattr_init(&a);
   // Android's static initialisers put the mutex type in the first word, in bits 14-15.
-  int kind = (*(int *)m >> 14) & 3;
+  uintptr_t first = (void *)s == m ? (uintptr_t)h : (uint32_t)*(int *)m;
+  int kind = (first >> 14) & 3;
   pthread_mutexattr_settype(&a, kind == 1 ? PTHREAD_MUTEX_RECURSIVE : kind == 2 ? PTHREAD_MUTEX_ERRORCHECK : PTHREAD_MUTEX_NORMAL);
   pthread_mutex_init(n, &a);
   pthread_mutexattr_destroy(&a);
@@ -384,6 +386,7 @@ static int s_mutex_unlock(void *m) { return pthread_mutex_unlock(host_mutex(m));
 static int s_mutex_timedlock(void *m, const struct timespec *t) { return pthread_mutex_timedlock(host_mutex(m), t); }
 static int s_mutex_clocklock(void *m, clockid_t c, const struct timespec *t) { return pthread_mutex_clocklock(host_mutex(m), c, t); }
 
+#ifdef __aarch64__
 // pthread_attr_t: Android's 56 bytes hold a pointer to a glibc attribute made by pthread_attr_init (or
 // pthread_getattr_np), and freed by pthread_attr_destroy.
 static pthread_attr_t *host_attr(void *a) { return a ? atomic_load(&shell_of(a)->host) : NULL; }
@@ -418,10 +421,6 @@ ATTR1(setdetachstate, int) ATTR1(getdetachstate, int *) ATTR1(setstacksize, size
 ATTR2(setstack, void *, size_t) ATTR2(getstack, void **, size_t *) ATTR1(setguardsize, size_t) ATTR1(getguardsize, size_t *)
 ATTR1(setschedparam, const struct sched_param *) ATTR1(getschedparam, struct sched_param *) ATTR1(setschedpolicy, int)
 ATTR1(getschedpolicy, int *) ATTR1(setinheritsched, int) ATTR1(getinheritsched, int *) ATTR1(setscope, int) ATTR1(getscope, int *)
-#endif
-
-#ifndef __aarch64__
-static inline pthread_mutex_t *host_mutex(void *m) { return m; }  // glibc's own on x86_64
 #endif
 
 // pthread_cond_t is 48 bytes on both, but bionic's is only int-aligned while glibc uses 64-bit atomics on its
@@ -510,11 +509,12 @@ static const Entry table[] = {
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait), E("pthread_cond_clockwait", s_cond_clockwait),
     E("pthread_cond_timedwait_monotonic_np", s_cond_timedwait_monotonic),
 #ifdef __x86_64__
-    E("__tls_get_addr", elf_tls_get_addr),
-#else
+    E("__tls_get_addr", elf_tls_get_addr), E("__stack_chk_guard", &guest_guard),
+#endif
     E("pthread_mutex_init", s_mutex_init), E("pthread_mutex_destroy", s_mutex_destroy), E("pthread_mutex_lock", s_mutex_lock),
     E("pthread_mutex_trylock", s_mutex_trylock), E("pthread_mutex_unlock", s_mutex_unlock),
     E("pthread_mutex_timedlock", s_mutex_timedlock), E("pthread_mutex_clocklock", s_mutex_clocklock),
+#ifdef __aarch64__
     E("pthread_attr_init", s_attr_init), E("pthread_attr_destroy", s_attr_destroy), E("pthread_getattr_np", s_getattr_np),
     E("pthread_create", s_pthread_create),
     E("pthread_attr_setdetachstate", s_attr_setdetachstate), E("pthread_attr_getdetachstate", s_attr_getdetachstate),
