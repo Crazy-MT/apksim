@@ -34,6 +34,12 @@ for test in rsa web; do
   if [[ $test == rsa ]]; then
     grep -q 'BLOCK_TEST PASS' "$dir/test.log"
   else
+    if [[ ${APKSIM_GPU:-1} == 0 ]]; then
+      grep -q '^APKSim display: AppKit fallback' "$dir/test.log"
+    else
+      grep -q '^APKSim display: Metal completed on ' "$dir/test.log"
+    fi
+    grep '^APKSim display:' "$dir/test.log"
     grep -q 'WEB_VISIBLE=true' "$dir/test.log"
     grep -q 'WEB_VALUE="undefinedundefined"' "$dir/test.log"
   fi

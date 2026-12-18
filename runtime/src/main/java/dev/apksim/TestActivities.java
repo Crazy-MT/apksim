@@ -1120,6 +1120,10 @@ public final class TestActivities {
       }
       // A standby's warm-up has no APK and Robolectric resets everything right after: skip device/broadcast setup there.
       if (testRun() || instance) {
+        if (instance && dev.apksim.dex.ClassTranslator.DESKTOP) {
+          DesktopRuntime.services(self, app);
+          AppInfo.registerDesktopReceivers(app);
+        }
         DeviceIdentity.beforeApplicationOnCreate(app);
         DeviceControls.applyAnimScaleOption(app);  // --anim-scale, so the app's startup code sees it too
         // Battery, Wi-Fi and network stickies: before the providers InstallState creates, which may read them (its

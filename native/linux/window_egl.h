@@ -156,29 +156,40 @@ static unsigned window_swap(void *display, void *surface) {
   if (!w) return swap(display,surface);
   uint32_t *pixels=calloc((size_t)w->width*w->height,4);
   if (pixels) {
-    void (*read_pixels)(int,int,int,int,unsigned,unsigned,void *)=dlsym(host_gles,"glReadPixels");
-    void (*get)(unsigned,int *)=dlsym(host_gles,"glGetIntegerv");
-    void (*bind)(unsigned,unsigned)=dlsym(host_gles,"glBindFramebuffer");
-    void (*buffer)(unsigned,unsigned)=dlsym(host_gles,"glBindBuffer");
-    void (*store)(unsigned,int)=dlsym(host_gles,"glPixelStorei");
     const char *(*str)(unsigned)=dlsym(host_gles,"glGetString");
-    const char *version=str(0x1f02);
-    int es3=version && strstr(version,"OpenGL ES 3");
-    int fbo=0, pack=0;
-    unsigned target=es3?0x8ca8:0x8d40; // READ_FRAMEBUFFER or FRAMEBUFFER
-    get(es3?0x8caa:0x8ca6,&fbo);
-    if (fbo) bind(target,0);
-    if (es3) {
-      get(0x88ed,&pack);
-      if (pack) buffer(0x88eb,0);
+    static atomic_bool reported;
+    if (!atomic_load(&reported)) {
+      const char *renderer=str(0x1f01); // GL_RENDERER from the actual guest context
+      if (renderer && !atomic_exchange(&reported,1))
+        fprintf(stderr,"[apksim] GLES renderer: %s\n",renderer);
     }
-    const unsigned keys[]={0x0d05,0x0d02,0x0d03,0x0d04}; // pack alignment, row length, skips
-    int saved[4]={0};
-    for (int i=0;i<(es3?4:1);i++) { get(keys[i],&saved[i]); store(keys[i],i?0:1); }
-    read_pixels(0,0,w->width,w->height,0x1908,0x1401,pixels);
-    for (int i=0;i<(es3?4:1);i++) store(keys[i],saved[i]);
-    if (pack) buffer(0x88eb,pack);
-    if (fbo) bind(target,fbo);
+    void (*remote_frame)(int,int,void *)=dlsym(host_gles,"apksimReadFrame");
+    if (remote_frame) {
+      remote_frame(w->width,w->height,pixels);
+    } else {
+      void (*read_pixels)(int,int,int,int,unsigned,unsigned,void *)=dlsym(host_gles,"glReadPixels");
+      void (*get)(unsigned,int *)=dlsym(host_gles,"glGetIntegerv");
+      void (*bind)(unsigned,unsigned)=dlsym(host_gles,"glBindFramebuffer");
+      void (*buffer)(unsigned,unsigned)=dlsym(host_gles,"glBindBuffer");
+      void (*store)(unsigned,int)=dlsym(host_gles,"glPixelStorei");
+      const char *version=str(0x1f02);
+      int es3=version && strstr(version,"OpenGL ES 3");
+      int fbo=0, pack=0;
+      unsigned target=es3?0x8ca8:0x8d40; // READ_FRAMEBUFFER or FRAMEBUFFER
+      get(es3?0x8caa:0x8ca6,&fbo);
+      if (fbo) bind(target,0);
+      if (es3) {
+        get(0x88ed,&pack);
+        if (pack) buffer(0x88eb,0);
+      }
+      const unsigned keys[]={0x0d05,0x0d02,0x0d03,0x0d04}; // pack alignment, row length, skips
+      int saved[4]={0};
+      for (int i=0;i<(es3?4:1);i++) { get(keys[i],&saved[i]); store(keys[i],i?0:1); }
+      read_pixels(0,0,w->width,w->height,0x1908,0x1401,pixels);
+      for (int i=0;i<(es3?4:1);i++) store(keys[i],saved[i]);
+      if (pack) buffer(0x88eb,pack);
+      if (fbo) bind(target,fbo);
+    }
   }
   unsigned ok=swap(display,surface);
   if (pixels && ok) {
@@ -213,5 +224,7 @@ static void *window_lookup(const char *name) {
 }
 static void *window_proc(const char *name) {
   void *fn=window_lookup(name);
+  const char *mode=getenv("APKSIM_ANGLE");
+  if (mode && !strcmp(mode,"1") && !strncmp(name,"gl",2)) return dlsym(host_gles,name);
   return fn ? fn : egl_proc(name);
 }

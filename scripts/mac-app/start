@@ -1,0 +1,42 @@
+#!/bin/sh
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+fail() { echo APKSim-failed; sleep 1; poweroff -f; }
+trap fail EXIT
+set -e
+for mod in virtio_blk ext4 virtiofs vmw_vsock_virtio_transport; do modprobe "$mod"; done
+ip link set lo up
+if [ "$online" = 1 ]; then
+ modprobe virtio_net
+ ip link set eth0 up
+ udhcpc -i eth0 -s /lease -n -q -t 5
+fi
+mkdir -p /rootfs
+for i in $(seq 1 50); do [ -b /dev/vda ] && break; sleep .1; done
+mount -t ext4 /dev/vda /rootfs
+cd /rootfs
+for dir in proc sys dev; do mount -o bind /$dir $dir; done
+mkdir -p dev/shm dev/pts inbox
+mount -t tmpfs tmpfs dev/shm
+mount -t devpts devpts dev/pts
+mount -t virtiofs -o ro apk inbox
+ln -s /inbox/live.apk work/live.apk
+cp /legacy/*.jar opt/apksim/work/runtime/lib/
+cp /guest.py work/
+[ ! -f /dns ] || cp /dns etc/resolv.conf
+export PATH=/opt/apksim:/opt/apksim/scripts:/opt/java/openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export JAVA_HOME=/opt/java/openjdk LANG=C.UTF-8 EGL_PLATFORM=surfaceless APKSIM_HOME=/opt/apksim/work HOME=/root
+export APKSIM_DESKTOP_COMPAT=1
+export APKSIM_MAC_WEB=1 APKSIM_NOCACHE=1 GALLIUM_DRIVER=softpipe LIBGL_ALWAYS_SOFTWARE=1
+export APKSIM_ANGLE=${angle:-0}
+if [ "$persist" = 1 ]; then
+ mkdir -p opt/apksim/work/cache/data
+ mount -t virtiofs appdata opt/apksim/work/cache/data
+fi
+chroot . /usr/bin/python3 /work/guest.py
+trap - EXIT
+echo APKSim-done
+poweroff -f

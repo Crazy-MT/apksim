@@ -7,6 +7,9 @@
 
 #include "../elfloader.h"
 #include "../jni_onload.h"
+#ifdef APKSIM_DESKTOP
+#include "jni-load.h"
+#endif
 
 static JavaVM *vm;
 static char search[1024];
@@ -31,7 +34,16 @@ JNIEXPORT jlong JNICALL Java_dev_apksim_ElfLoader_nativeLoad(JNIEnv *env, jclass
   }
   // Once per library, at its first load from Java, even when it came in earlier as another's dependency: ART keeps its
   // own list of libraries System.load'ed and runs JNI_OnLoad for one not on it (fbjni registers its natives there).
+#ifdef APKSIM_DESKTOP
+  prepare_registration(env, vm, c);
+  if ((*env)->ExceptionCheck(env)) return 0;
+  registering++;
+  int ok = run_jni_onload(env, vm, m);
+  registering--;
+  if (!ok) return 0;
+#else
   if (!run_jni_onload(env, vm, m)) return 0;
+#endif
   return (jlong)m;
 }
 

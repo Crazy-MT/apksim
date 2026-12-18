@@ -208,6 +208,7 @@ final class ClassCache {
     // Classes translated with debug info (--debug) are kept apart, so neither kind is ever used for the other.
     if (Boolean.getBoolean("apksim.debugInfo")) runtime += "-debug";
     else if (!dev.apksim.dex.ClassTranslator.PEEPHOLE) runtime += "-raw";
+    if (dev.apksim.dex.ClassTranslator.DESKTOP) runtime += "-desktop2-" + dev.apksim.dex.ClassTranslator.ARM32;
     if (stripKotlinMetadata) runtime += "-nokm";
     runtime += dev.apksim.dex.Probes.cacheKey();  // test-impact recording: probed classes
     runtime += dev.apksim.dex.Coverage.cacheKey();  // coverage: classes with counters

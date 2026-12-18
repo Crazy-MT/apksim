@@ -3,9 +3,42 @@
 English · [简体中文](README.zh-CN.md)
 
 This experimental path runs a single ARM64 APK in Docker and presents JPEG frames in AppKit.
-It uses Mesa softpipe on the CPU. The host window forwards mouse, scroll and keyboard events.
-Flutter Debug and release applications can use the native EGL window bridge. Compatibility
-depends on the app. This branch does not implement Metal acceleration for the Linux renderer.
+The host window forwards mouse, scroll and keyboard events.
+Flutter Debug and release applications can use the native EGL window bridge. Compatibility depends on the app.
+
+## GPU acceleration
+
+The Mac window uses Metal by default to scale and present JPEG frames. The title identifies the selected path.
+Look for `APKSim display: Metal completed on …` to confirm GPU execution. The window falls back to AppKit
+if Metal is unavailable or rendering fails. To disable Metal, run
+`APKSIM_GPU=0 scripts/mac-linux/run.sh /path/to/app.apk`.
+
+### Experimental Flutter GLES on Metal
+
+After the base build below, set ANDROID_HOME to an SDK with the Android Emulator installed.
+Building the bridge needs NDK 28.2.13676358 or ANDROID_NDK_HOME pointing to your NDK.
+Running it needs Python 3 and the SDK's `emulator/lib64/gles_angle`. Use trusted APKs only.
+Their GLES commands and shader sources run in a host ANGLE process.
+
+```bash
+scripts/mac-linux/angle/build.sh
+APKSIM_ANGLE=1 APKSIM_PROFILE=lite scripts/mac-linux/run.sh /path/to/app.apk
+```
+
+Mesa manages EGL lifecycle in Docker. Native Impeller GLES commands travel over a second
+Docker stdio stream to ANGLE on Metal, even offline. Check for both `[apksim] GLES renderer: ANGLE`
+with a Metal renderer and `draws before first readback` after opening a Flutter page.
+The startup probe and the window title alone only indicate availability and presentation.
+
+The bridge reads pixels back and compresses them losslessly for Android view composition
+in Docker. CPU composition and JPEG transport remain. Shader and reflection round trips
+increase startup time. Only a GLES 3 subset is supported. External camera/video textures
+and Vulkan are unsupported. Unsupported commands may stop the process. Unset APKSIM_ANGLE
+to return to the default software renderer. Separately, on a Docker daemon with a Linux render
+node, APKSIM_DRI=/dev/dri/renderD128 allows Mesa driver selection. This excludes ANGLE.
+
+With Pillow installed, run `python3 scripts/mac-linux/tests/angle.py /path/to/probe.apk` on
+an ARM64 APK built from tests/flutter/main.dart to verify both renderers and tap colors.
 
 ## Build and run
 

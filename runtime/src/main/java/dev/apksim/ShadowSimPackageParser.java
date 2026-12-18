@@ -26,6 +26,13 @@ public class ShadowSimPackageParser {
   @Implementation
   protected PackageParser.Package parsePackage(File packageFile, int flags) throws PackageParser.PackageParserException {
     PackageParser.Package pkg = reflector(Parser.class, real).parsePackage(packageFile, flags);
+    // An APK sometimes repeats platform declarations as <permission>. The platform owns
+    // those names. Never install them as app-defined permissions or change uses-permission.
+    if (dev.apksim.dex.ClassTranslator.DESKTOP && pkg != null && pkg.permissions != null
+        && !"android".equals(pkg.packageName)) {
+      pkg.permissions.removeIf(p -> p.info != null && p.info.name != null
+          && p.info.name.startsWith("android.permission."));
+    }
     if (pkg != null) addSplits(pkg, packageFile);
     if (pkg != null) addNativeLibraryDir(pkg, packageFile);
     return pkg;
@@ -41,6 +48,18 @@ public class ShadowSimPackageParser {
     if (pkg.applicationInfo == null || apk == null) return;
     // The launch's APK (a set's base: Splits); the path Robolectric parses is the one apksim.apk names.
     if (!Path.of(packageFile.getPath()).toAbsolutePath().normalize().equals(Path.of(apk).toAbsolutePath().normalize())) return;
+    if (dev.apksim.dex.ClassTranslator.DESKTOP) {
+      String process = pkg.applicationInfo.processName;
+      // PackageParser may omit the implicit default. Publish it before
+      // attachBaseContext, keeping explicit component processes intact.
+      if (process == null || process.isEmpty()) pkg.applicationInfo.processName = pkg.packageName;
+      String appProcess = pkg.applicationInfo.processName;
+      for (var a : pkg.activities) if (a.info.processName == null) a.info.processName = appProcess;
+      for (var r : pkg.receivers) if (r.info.processName == null) r.info.processName = appProcess;
+      for (var s : pkg.services) if (s.info.processName == null) s.info.processName = appProcess;
+      for (var p : pkg.providers) if (p.info.processName == null) p.info.processName = appProcess;
+      DesktopRuntime.attach(appProcess);
+    }
     try {
       Timing.detail("native-lib-dir");
       String dir = ElfLoader.libraryDir().toString();

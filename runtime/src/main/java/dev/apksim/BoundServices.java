@@ -64,6 +64,10 @@ final class BoundServices {
   /** One service: running while controller is set. */
   private static final class Record {
     final ComponentName name;
+    String remoteProcess;
+    <T> T dispatch(java.util.function.Supplier<T> callback) {
+      return remoteProcess == null ? callback.get() : DesktopRuntime.inProcess(remoteProcess, callback);
+    }
     final Class<? extends Service> cls;
     final Map<Intent.FilterComparison, Binding> bindings = new LinkedHashMap<>();
     ServiceController<? extends Service> controller;
@@ -197,7 +201,13 @@ final class BoundServices {
       if (!autoCreate) return;
       r.creating = true;
       try {
-        r.controller = Robolectric.buildService(r.cls, r.bindings.values().iterator().next().intent).create();
+        if (dev.apksim.dex.ClassTranslator.DESKTOP) {
+          try {
+            String process = app.getPackageManager().getServiceInfo(r.name, 0).processName;
+            if (process != null && !process.equals(app.getApplicationInfo().processName)) r.remoteProcess = process;
+          } catch (PackageManager.NameNotFoundException ignored) {}
+        }
+        r.controller = r.dispatch(() -> Robolectric.buildService(r.cls, r.bindings.values().iterator().next().intent).create());
       } finally {
         r.creating = false;
       }
@@ -206,10 +216,11 @@ final class BoundServices {
     for (Binding b : r.bindings.values()) {
       if (!b.conns.isEmpty() && !b.bound) {
         if (!b.received) {
-          b.binder = s.onBind(b.intent);
+          b.binder = r.dispatch(() -> s.onBind(b.intent));
+          if (r.remoteProcess != null) b.binder = DesktopRuntime.remote(b.binder, r.remoteProcess);
           b.received = true;
         } else if (b.rebind) {
-          s.onRebind(b.intent);
+          r.dispatch(() -> { s.onRebind(b.intent); return null; });
         }
         b.bound = true;
       }
@@ -224,7 +235,7 @@ final class BoundServices {
     for (Binding b : r.bindings.values()) {
       if (b.bound && b.conns.isEmpty()) {
         b.bound = false;
-        b.rebind = s.onUnbind(b.intent);
+        b.rebind = r.dispatch(() -> s.onUnbind(b.intent));
       }
     }
     if (autoCreate) return;
@@ -233,9 +244,9 @@ final class BoundServices {
     // the service is dead, connected(name, null, dead): onServiceDisconnected if it had a binder, then onBindingDied.
     // It is not connected again if a new binding makes the service again (API 36 emulator).
     for (Binding b : r.bindings.values()) {
-      if (b.bound) s.onUnbind(b.intent);
+      if (b.bound) r.dispatch(() -> s.onUnbind(b.intent));
     }
-    r.controller.destroy();
+    r.dispatch(() -> r.controller.destroy());
     r.controller = null;
     for (Binding b : r.bindings.values()) {
       for (Conn c : b.conns) {

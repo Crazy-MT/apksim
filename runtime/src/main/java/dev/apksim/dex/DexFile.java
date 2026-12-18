@@ -202,7 +202,9 @@ public final class DexFile {
         cur.uleb();
         cur.uleb();
         MethodRef m = method(idx);
-        if (m.name().equals(name) && m.descriptor().equals(descriptor)) return true;
+        // (*)V is a hierarchy query for any constructor, never a valid DEX signature.
+        if (m.name().equals(name) && (m.descriptor().equals(descriptor)
+            || ("<init>".equals(name) && "(*)V".equals(descriptor)))) return true;
       }
     }
     return false;

@@ -4,7 +4,28 @@
 
 本分支提供了一种实验性运行方式。Docker 容器运行一个 ARM64 APK，Mac 上的 AppKit 窗口显示 JPEG 画面，并把鼠标、滚轮和键盘输入传回容器。
 
-Flutter Debug 和 Release 包都可以通过原生 EGL 窗口显示画面，具体兼容性取决于应用。**当前由 Mesa softpipe 在 CPU 上绘制，尚未接入 Metal GPU 加速。**
+Flutter Debug 和 Release 包都可以通过原生 EGL 窗口显示画面，具体兼容性取决于应用。
+
+## GPU 加速
+
+Mac 窗口默认通过 Metal 缩放和显示 JPEG 帧。标题中的 Metal 表示选用了该显示路径。日志出现 `APKSim display: Metal completed on …` 表示 GPU 已执行命令。没有可用设备或渲染命令失败时回退到 AppKit。用 `APKSIM_GPU=0 scripts/mac-linux/run.sh /path/to/app.apk` 可以手动关闭 Metal。
+
+### Flutter 内部绘制（实验性）
+
+完成下方基础构建后，设置 `ANDROID_HOME` 指向带 Android Emulator 的 SDK。构建桥接库还需要 Android NDK 28.2.13676358，其他安装路径可用 `ANDROID_NDK_HOME` 指定。启动依赖 Python 3 和 SDK 的 `emulator/lib64/gles_angle`。仅运行可信 APK，应用的 GLES 命令和着色器会交给宿主的 ANGLE 进程执行。
+
+```bash
+scripts/mac-linux/angle/build.sh
+APKSIM_ANGLE=1 APKSIM_PROFILE=lite scripts/mac-linux/run.sh /path/to/app.apk
+```
+
+`APKSIM_ANGLE=1` 将原生 Flutter Impeller 的 GLES 调用通过 Docker 标准输入输出送往 Mac，由 ANGLE 转成 Metal 命令。没有额外网络端口，离线模式可用。容器中的 Mesa softpipe 负责 EGL 上下文和窗口生命周期。请在实际显示 Flutter 页面后核对日志中的 `[apksim] GLES renderer: ANGLE`、`Metal Renderer` 和 `draws before first readback`。只看到窗口标题或启动探测不能证明 Flutter 已经绘制。
+
+为保留 Android 视图叠加，Metal 绘制的帧会读回、无损压缩并传回容器，随后仍有 CPU 合成和 JPEG 编码。首次编译着色器和查询参数会增加启动时间。桥接仅覆盖部分 GLES 3 API，未实现外部视频/相机纹理、Vulkan 和通用 GPU 直通。遇到不支持的命令会停止，取消 `APKSIM_ANGLE` 可恢复软件绘制。默认不启用实验模式。
+
+如果 Docker 主机自身有 Linux 渲染设备，可单独使用 `APKSIM_DRI=/dev/dri/renderD128` 让 Mesa 选择驱动。该模式和 ANGLE 互斥，本机没有此设备。
+
+用 `tests/flutter/main.dart` 构建 ARM64 测试 APK，安装 Pillow 后运行 `python3 scripts/mac-linux/tests/angle.py /path/to/probe.apk`，验证双端 GPU 日志及点击前后的上下区域颜色。
 
 ## 构建和启动
 

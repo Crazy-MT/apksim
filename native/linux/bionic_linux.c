@@ -503,7 +503,17 @@ static int s_dl_iterate_phdr(int (*cb)(APhdrInfo *, size_t, void *), void *data)
 
 typedef struct { const char *name; void *fn; } Entry;
 #define E(a, b) {a, (void *)b}
+#ifdef APKSIM_DESKTOP
+#include "bionic-compat.h"
+#endif
 static const Entry table[] = {
+#ifdef APKSIM_DESKTOP
+    E("__umask_chk", android_umask), E("__pthread_cleanup_push", cleanup_push),
+    E("__pthread_cleanup_pop", cleanup_pop), E("pthread_exit", android_thread_exit),
+    E("regcomp", android_regcomp), E("regexec", android_regexec), E("regfree", android_regfree),
+    E("regerror", android_regerror), E("pthread_atfork", pthread_atfork),
+    E("setvbuf", android_setvbuf), E("setbuf", android_setbuf), E("fileno", android_fileno),
+#endif
     E("__errno", s_errno), E("_ctype_", a_ctype), E("__sF", sF),
     E("pthread_cond_init", s_cond_init), E("pthread_cond_destroy", s_cond_destroy), E("pthread_cond_signal", s_cond_signal),
     E("pthread_cond_broadcast", s_cond_broadcast), E("pthread_cond_wait", s_cond_wait), E("pthread_cond_timedwait", s_cond_timedwait), E("pthread_cond_clockwait", s_cond_clockwait),
@@ -586,13 +596,25 @@ static void open_graphics(void) {
     choose_config=dlsym(host_egl,"eglChooseConfig");
     egl_proc=dlsym(host_egl,"eglGetProcAddress");
   }
-  host_gles = dlopen("libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
+  const char *mode=getenv("APKSIM_ANGLE");
+  int remote=mode && !strcmp(mode,"1");
+  host_gles = dlopen(remote ? "/work/libremote.so" : "libGLESv2.so.2", RTLD_NOW | RTLD_LOCAL);
+  if (remote && !host_gles) { fprintf(stderr,"%s\n",dlerror()); abort(); }
 }
 
 static void *host_libz;
 static void open_libz(void) { host_libz = dlopen("libz.so.1", RTLD_NOW | RTLD_LOCAL); }
 
+#ifdef APKSIM_DESKTOP
+#include "shared-memory.h"
+#endif
 void *bionic_lookup(const char *name) {
+#ifdef APKSIM_DESKTOP
+  if (!strcmp(name, "ioctl")) return shared_ioctl;
+  if (!strcmp(name, "ASharedMemory_create")) return shared_create;
+  if (!strcmp(name, "ASharedMemory_getSize")) return shared_size;
+  if (!strcmp(name, "ASharedMemory_setProt")) return shared_protect;
+#endif
   if (!a_ctype['a' + 1]) init_ctype();
   void *graphics = jnigraphics_lookup(name);
   if (graphics) return graphics;

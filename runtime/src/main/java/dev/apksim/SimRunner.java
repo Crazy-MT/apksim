@@ -548,6 +548,11 @@ public class SimRunner extends RobolectricTestRunner {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.webkit.WebView",
           "dev.apksim.ShadowMacWebView", false);
     }
+    if (dev.apksim.dex.ClassTranslator.DESKTOP && System.getProperty("apksim.instrument") == null) {
+      // VideoView's inherited SurfaceView calls need the same shadow receiver.
+      org.robolectric.internal.bytecode.LazyShadows.add(builder, "android.widget.VideoView",
+          "dev.apksim.video.ShadowSimSurfaceView$DesktopVideo", false);
+    }
     for (String[] s : BASE_SHADOWS) {
       org.robolectric.internal.bytecode.LazyShadows.add(builder, s[0], s[1], "1".equals(s[2]));
     }

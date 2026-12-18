@@ -27,6 +27,9 @@ import org.robolectric.shadows.ShadowSurfaceView;
  */
 @Implements(SurfaceView.class)
 public class ShadowSimSurfaceView extends ShadowSurfaceView {
+  @Implements(android.widget.VideoView.class)
+  public static final class DesktopVideo extends ShadowSimSurfaceView {}
+
   private static final Paint FILTER = new Paint(Paint.FILTER_BITMAP_FLAG);
 
   @RealObject private SurfaceView real;

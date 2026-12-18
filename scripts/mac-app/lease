@@ -1,0 +1,6 @@
+#!/bin/sh
+case "$1" in bound|renew)
+ ifconfig "$interface" "$ip" netmask "$subnet"
+ ip route replace default via "${router%% *}"
+ for addr in $dns; do echo "nameserver $addr"; done >/dns
+esac

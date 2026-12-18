@@ -2805,7 +2805,16 @@ final class MethodTranslator implements Opcodes {
         mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/dex/ArtAccess", helper,
             "(L" + ownerName + ";Ljava/lang/Object;Ljava/lang/Class;)L" + ownerName + ";", false);
       }
-      loadArgs(s, rs, 1, m.params());
+      if (ClassTranslator.DESKTOP && kind == 0 && "java/lang/reflect/Field".equals(ownerName)
+          && ART_ACCESS.contains(ownerName + "." + m.name() + m.descriptor())) {
+        mv.visitInsn(DUP);
+        load(s, rs[1], K_OBJ);
+        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/DesktopRuntime", "receiver",
+            "(Ljava/lang/reflect/Field;Ljava/lang/Object;)Ljava/lang/Object;", false);
+        if (m.params().length == 2) load(s, rs[2], kindOf(m.params()[1]));
+      } else {
+        loadArgs(s, rs, 1, m.params());
+      }
       switch (kind) {
         case 0 -> call(INVOKEVIRTUAL, ownerName, m, false);
         case 4 -> call(INVOKEINTERFACE, ownerName, m, true);
@@ -2834,6 +2843,9 @@ final class MethodTranslator implements Opcodes {
               // AwakeTimeSinceBootClock.now). ART still runs the named interface's default: declared as above.
               superInterfaceSink.accept(ownerName);
             }
+          }
+          if (ClassTranslator.DESKTOP && kind == 2 && "<init>".equals(m.name())) {
+            ownerName = constructorOwner(ownerName, m);
           }
           call(INVOKESPECIAL, ownerName, m, itf);
         }
@@ -2923,6 +2935,24 @@ final class MethodTranslator implements Opcodes {
       sup = s.superclass();
     }
     return false;
+  }
+
+  // Optimized DEX can reference a forwarding constructor that was removed.
+  // Resolve only calls across classes with NO constructors. Never skip an overload,
+  // invent initialization for an unknown framework class or alter reflective lookup.
+  private String constructorOwner(String target, DexFile.MethodRef m) {
+    String cls = target;
+    for (int depth = 0; depth < 64 && cls != null; depth++) {
+      if ("java/lang/Object".equals(cls) && "()V".equals(m.descriptor())) return cls;
+      if ("java/lang/Enum".equals(cls) && "(Ljava/lang/String;I)V".equals(m.descriptor())) return cls;
+      Hierarchy.Shape type = shape(cls, m);
+      if (type == null) break;
+      if (type.declares()) return cls;
+      Hierarchy.Shape any = hierarchy.of(cls, "<init>", "(*)V");
+      if (any == null || any.declares() || isInterface.test(cls)) break;
+      cls = type.superclass();
+    }
+    return target;
   }
 
   private Hierarchy.Shape shape(String cls, DexFile.MethodRef m) {
@@ -3246,11 +3276,48 @@ final class MethodTranslator implements Opcodes {
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/Natives", m.name(), m.descriptor(), false);
       return;
     }
-    if (opcode == INVOKESTATIC && owner.startsWith("com/sun/jna/") && "java/lang/System".equals(ownerName)
+    if (ClassTranslator.DESKTOP) {
+      String helper = "dev/apksim/DesktopRuntime";
+      if (opcode == INVOKEVIRTUAL && "java/lang/ClassLoader".equals(ownerName) && "getParent".equals(m.name())
+          && "()Ljava/lang/ClassLoader;".equals(m.descriptor())) {
+        mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/DesktopLoader", "parent", "(Ljava/lang/ClassLoader;)Ljava/lang/ClassLoader;", false);
+        return;
+      }
+      if (opcode == INVOKEVIRTUAL && "java/lang/Class".equals(ownerName) && "getDeclaredField".equals(m.name())
+          && "(Ljava/lang/String;)Ljava/lang/reflect/Field;".equals(m.descriptor())) {
+        mv.visitMethodInsn(INVOKESTATIC, helper, "field", "(Ljava/lang/Class;Ljava/lang/String;)Ljava/lang/reflect/Field;", false);
+        return;
+      }
+      if (opcode == INVOKEVIRTUAL && "java/lang/Thread".equals(ownerName) && "isAlive".equals(m.name())
+          && "()Z".equals(m.descriptor())) {
+        mv.visitMethodInsn(INVOKESTATIC, helper, "alive", "(Ljava/lang/Thread;)Z", false);
+        return;
+      }
+      if (opcode == INVOKESTATIC && "()Ljava/lang/String;".equals(m.descriptor())
+          && (("android/app/Application".equals(ownerName) && "getProcessName".equals(m.name()))
+              || ("android/app/ActivityThread".equals(ownerName) && "currentProcessName".equals(m.name())))) {
+        mv.visitMethodInsn(INVOKESTATIC, helper, "processName", m.descriptor(), false);
+        return;
+      }
+      if (opcode == INVOKESPECIAL && "<init>".equals(m.name()) && "(Ljava/lang/String;)V".equals(m.descriptor())
+          && ("java/io/FileInputStream".equals(ownerName) || "java/io/FileReader".equals(ownerName))) {
+        mv.visitMethodInsn(INVOKESTATIC, helper, "processPath", "(Ljava/lang/String;)Ljava/lang/String;", false);
+      }
+    }
+    if (ClassTranslator.DESKTOP && "()Ljava/lang/ClassLoader;".equals(m.descriptor())
+        && ((opcode == INVOKEVIRTUAL && ("getClassLoader".equals(m.name())
+            || ("java/lang/Thread".equals(ownerName) && "getContextClassLoader".equals(m.name()))))
+            || (opcode == INVOKESTATIC && "java/lang/ClassLoader".equals(ownerName) && "getSystemClassLoader".equals(m.name())))) {
+      mv.visitMethodInsn(opcode, ownerName, m.name(), m.descriptor(), false);
+      mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/DesktopLoader", "view",
+          "(Ljava/lang/ClassLoader;)Ljava/lang/ClassLoader;", false);
+      return;
+    }
+    if (opcode == INVOKESTATIC && (ClassTranslator.DESKTOP || owner.startsWith("com/sun/jna/")) && "java/lang/System".equals(ownerName)
         && "getProperty".equals(m.name())
         && ("(Ljava/lang/String;)Ljava/lang/String;".equals(m.descriptor())
             || "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;".equals(m.descriptor()))) {
-      // Android os.name/java.vm.name for JNA (Platform.isAndroid()); non-JNA code (e.g. Objenesis/Mockito) keeps HotSpot values.
+      // Outside the desktop guest only JNA sees the Android property view.
       mv.visitMethodInsn(INVOKESTATIC, "dev/apksim/AppProperties", "getProperty", m.descriptor(), false);
       return;
     }

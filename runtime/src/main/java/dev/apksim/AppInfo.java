@@ -18,8 +18,24 @@ final class AppInfo {
   private static volatile List<String> startup = List.of();
   private static volatile String startActivity;
   private static volatile ParsedManifest parsed;
+  private static volatile ParsedManifest deferredReceivers;
 
-  private record ReceiverSpec(String name, String exportedAttr, List<String> actions) {
+  // Robolectric constructs every manifest receiver during Application.attach. On a
+  // device the component factory sees the actual broadcast, after app startup.
+  static void registerDesktopReceivers(android.app.Application app) {
+    ParsedManifest pm = deferredReceivers;
+    if (pm == null || pm != parsed || !pm.pkg.equals(app.getPackageName())) return;
+    deferredReceivers = null;
+    for (ReceiverSpec spec : pm.receivers) {
+      android.content.IntentFilter filter = new android.content.IntentFilter();
+      for (String action : spec.actions) filter.addAction(action);
+      int flags = spec.isExported() ? android.content.Context.RECEIVER_EXPORTED
+          : android.content.Context.RECEIVER_NOT_EXPORTED;
+      app.registerReceiver(new DesktopReceiver(app, spec.name), filter, spec.permission, null, flags);
+    }
+  }
+
+  private record ReceiverSpec(String name, String exportedAttr, String permission, List<String> actions) {
     boolean isExported() {
       return exportedAttr != null && !exportedAttr.isEmpty() ? Boolean.parseBoolean(exportedAttr) : !actions.isEmpty();
     }
@@ -94,6 +110,10 @@ final class AppInfo {
 
     @Override
     public List<org.robolectric.manifest.BroadcastReceiverData> getBroadcastReceivers() {
+      if (dev.apksim.dex.ClassTranslator.DESKTOP && System.getProperty("apksim.instrument") == null) {
+        deferredReceivers = pm;
+        return List.of();
+      }
       if (receivers == null) {
         List<org.robolectric.manifest.BroadcastReceiverData> list = new ArrayList<>(pm.receivers.size());
         for (ReceiverSpec r : pm.receivers) {
@@ -198,7 +218,7 @@ final class AppInfo {
             if (!"false".equals(attrs.get(NS + "enabled"))) {
               String n = attrs.getOrDefault(NS + "name", "");
               if (!n.isEmpty()) {
-                curRec = new ReceiverSpec(fullName(pkgRef[0], n), attrs.get(NS + "exported"), new ArrayList<>());
+                curRec = new ReceiverSpec(fullName(pkgRef[0], n), attrs.get(NS + "exported"), attrs.get(NS + "permission"), new ArrayList<>());
                 receivers.add(curRec);
               }
             }

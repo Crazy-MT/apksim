@@ -27,7 +27,10 @@ public final class AppProperties {
     if (key == null) return null;
     return switch (key) {
       case "os.name" -> "Linux";
-      case "os.arch" -> "x86_64".equals(HostOs.apkAbi()) ? "x86_64" : "aarch64";
+      case "os.arch" -> dev.apksim.dex.ClassTranslator.ARM32 != null ? "armv7l" : "x86_64".equals(HostOs.apkAbi()) ? "x86_64" : "aarch64";
+      // ART loads all classesN.dex natively. Legacy MultiDex uses this version check
+      // before attempting to mutate a Dalvik class path which does not exist on HotSpot.
+      case "java.vm.version" -> dev.apksim.dex.ClassTranslator.DESKTOP ? "2.1.0" : null;
       case "java.vm.name" -> "Dalvik";
       case "java.vm.vendor" -> "The Android Project";
       case "java.specification.name" -> "Dalvik Core Library";

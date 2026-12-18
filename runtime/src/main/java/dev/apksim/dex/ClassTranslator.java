@@ -18,6 +18,14 @@ import org.objectweb.asm.Type;
 
 /** Translates one class_def of a dex file to a JVM class file. */
 public final class ClassTranslator implements Opcodes {
+  // Only the self-contained desktop guest opts in. Other runtimes retain the default translation.
+  public static final boolean DESKTOP = "1".equals(System.getenv("APKSIM_DESKTOP_COMPAT"));
+  public static final String ARM32 = !DESKTOP ? null : switch (String.valueOf(System.getenv("APKSIM_ARM32"))) {
+    case "armeabi-v7a", "armeabi" -> System.getenv("APKSIM_ARM32");
+    default -> null;
+  };
+
+
   /**
    * Emit line numbers, local variables and Kotlin's SMAP, for a JVM debugger (`apksim --debug PORT`). Off otherwise:
    * the bigger classes cost ~30 ms of a warm launch to load, and ~5% more translation time.
@@ -325,6 +333,29 @@ public final class ClassTranslator implements Opcodes {
 
   private static final String COVERAGE_CLASS = "dev/apksim/dex/Coverage";
 
+  // An AArch32 function pointer cannot be registered with a 64-bit JVM. Emit
+  // a typed stub that enters the isolated emulated VM, retaining JNI signatures.
+  private void armCall(MethodVisitor mv, int access, DexFile.MethodRef m) {
+    var g = new org.objectweb.asm.commons.GeneratorAdapter(mv, access, m.name(), m.descriptor());
+    g.visitCode();
+    g.push(name);
+    g.push(m.name() + m.descriptor());
+    if ((access & ACC_STATIC) != 0) g.visitInsn(ACONST_NULL);
+    else g.loadThis();
+    g.loadArgArray();
+    g.visitMethodInsn(INVOKESTATIC, "dev/apksim/DesktopArm", "invoke",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", false);
+    Type ret = Type.getReturnType(m.descriptor());
+    if (ret == Type.VOID_TYPE) g.pop();
+    else g.unbox(ret);
+    g.returnValue();
+    // ClassWriter(0) requires explicit bounds. The array builder boxes one wide value at a time.
+    int locals = (access & ACC_STATIC) == 0 ? 1 : 0;
+    for (Type arg : Type.getArgumentTypes(m.descriptor())) locals += arg.getSize();
+    mv.visitMaxs(12, locals);
+    mv.visitEnd();
+  }
+
   private void readMethods(DexFile.Cursor cur, int n) {
     int idx = 0;
     for (int i = 0; i < n; i++) {
@@ -332,6 +363,8 @@ public final class ClassTranslator implements Opcodes {
       int rawAccess = cur.uleb();
       int code = cur.uleb();
       int access = rawAccess & 0xffff;
+      boolean emulated = ARM32 != null && (access & ACC_NATIVE) != 0;
+      if (emulated) access &= ~ACC_NATIVE;
       DexFile.MethodRef m = dex.method(idx);
       String sig = null;
       String[] exceptions = null;
@@ -357,7 +390,9 @@ public final class ClassTranslator implements Opcodes {
       }
       Integer pa = paramAnnots.get(idx);
       if (pa != null) writeParamAnnotations(pa, mv);
-      if (code != 0) {
+      if (emulated) {
+        armCall(mv, access, m);
+      } else if (code != 0) {
         try {
           boolean big = split.contains(m.name() + m.descriptor());
           MethodTranslator mt = new MethodTranslator(dex, mv, big ? cw : null, m.name(), isInterface, hierarchy, code, name, (access & ACC_STATIC) != 0, m.params(), m.ret(), node == null && PEEPHOLE, refSink);

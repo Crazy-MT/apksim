@@ -30,7 +30,8 @@ public final class Natives {
 
   public static void load(String path) {
     if (path.toLowerCase(java.util.Locale.ROOT).contains("sqlite")) ownSqlite = true;
-    ElfLoader.load(Path.of(path).getFileName().toString());
+    Path file = Path.of(path);
+    ElfLoader.load(file.getFileName().toString(), file);
   }
 
   /** System.mapLibraryName as on Android: libNAME.so, whatever the host's convention (SoLoader builds paths with it). */

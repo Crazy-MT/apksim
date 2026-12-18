@@ -1,13 +1,116 @@
 import AppKit
+import MetalKit
+import CoreImage
 import WebKit
 import Foundation
 import Darwin
 signal(SIGPIPE,SIG_IGN)
+#if APKSIM_DESKTOP
+let playerName = URL(fileURLWithPath: CommandLine.arguments[2]).deletingPathExtension().lastPathComponent
+#else
+let playerName = "APKSim ARM64"
+#endif
 let proc=Process(), input=Pipe(), output=Pipe()
 func command(_ s:String){
     try? input.fileHandleForWriting.write(contentsOf:Data((s+"\n").utf8))
 }
+// Keep input on Display and WebKit overlays above this non-interactive surface.
+final class MetalSurface: MTKView {
+    private let queue: MTLCommandQueue
+    private let context: CIContext
+    private let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
+    private var frameImage: CIImage?
+    private var firstFrame = true
+    var failed: (() -> Void)?
+
+    init?(bounds: CGRect) {
+        guard let gpu = MTLCreateSystemDefaultDevice(), let queue = gpu.makeCommandQueue() else { return nil }
+        self.queue = queue
+        context = CIContext(mtlCommandQueue: queue, options: [.cacheIntermediates: false])
+        super.init(frame: bounds, device: gpu)
+        framebufferOnly = false
+        colorspace = rgb
+        isPaused = true
+        enableSetNeedsDisplay = true
+        autoresizingMask = [.width, .height]
+    }
+
+    required init(coder: NSCoder) { fatalError("Programmatic view") }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func present(_ image: CIImage) {
+        frameImage = image
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image = frameImage, let drawable = currentDrawable else { return }
+        guard let buffer = queue.makeCommandBuffer() else { failed?(); return }
+        let texture = drawable.texture
+        let bounds = CGRect(x: 0, y: 0, width: texture.width, height: texture.height)
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: bounds.width / image.extent.width,
+                                                            y: bounds.height / image.extent.height))
+        let destination = CIRenderDestination(mtlTexture: texture, commandBuffer: buffer)
+        destination.colorSpace = rgb
+        destination.isFlipped = true
+        do {
+            try context.startTask(toRender: scaled, to: destination)
+        } catch {
+            failed?()
+            return
+        }
+        let report = firstFrame
+        firstFrame = false
+        buffer.addCompletedHandler { [weak self] command in
+            if command.status == .completed {
+                if report { fputs("APKSim display: Metal completed on \(command.device.name)\n", stderr) }
+            } else {
+                DispatchQueue.main.async { self?.failed?() }
+            }
+        }
+        buffer.present(drawable)
+        buffer.commit()
+    }
+}
+
 class Display:NSImageView {
+    private var surface: MetalSurface?
+    private var latest: Data?
+    func configureDisplay() {
+        if ProcessInfo.processInfo.environment["APKSIM_GPU"] != "0",
+           let metal = MetalSurface(bounds: bounds) {
+            surface = metal
+            metal.failed = { [weak self] in self?.useAppKit() }
+            addSubview(metal)
+        } else {
+            useAppKit()
+        }
+    }
+    private func useAppKit() {
+        surface?.removeFromSuperview()
+        surface = nil
+        if let latest {
+            image = NSImage(data: latest)
+            window?.title = playerName
+        }
+        fputs("APKSim display: AppKit fallback\n", stderr)
+    }
+    func receive(_ jpeg: Data, width: Int, height: Int) {
+        guard width > 0, height > 0 else { return }
+        let first = latest == nil
+        if let surface {
+            guard let frame = CIImage(data: jpeg), !frame.extent.isEmpty else { return }
+            surface.present(frame)
+        } else {
+            guard let frame = NSImage(data: jpeg) else { return }
+            image = frame
+        }
+        latest = jpeg
+        px = CGFloat(width)
+        py = CGFloat(height)
+        if first { fputs("APKSim window: frame received \(width)x\(height)\n", stderr) }
+        window?.title = playerName + (surface == nil ? "" : " · Metal")
+    }
     var start:NSPoint?
     var startTime=0.0
     var px:CGFloat=768,py:CGFloat=1664
@@ -275,7 +378,19 @@ let win=NSWindow(contentRect:view.bounds,styleMask:[.titled,.closable,.miniaturi
 let handler=Handler()
 win.delegate=handler;win.isReleasedWhenClosed=false
 win.contentView=view;win.contentAspectRatio=view.bounds.size
-win.title="APKSim · 启动中";win.center();win.makeKeyAndOrderFront(nil);win.makeFirstResponder(view)
+view.configureDisplay()
+win.title="APKSim · 启动中";win.center()
+#if APKSIM_DESKTOP
+win.title = playerName + " · 启动中"
+if let screen = NSScreen.main, let slot = Int(ProcessInfo.processInfo.environment["APKSIM_WINDOW_SLOT"] ?? "") {
+    let area = screen.visibleFrame
+    let width = min((area.width - 40) / 4, view.bounds.width)
+    win.setContentSize(NSSize(width: width, height: width * 1664 / 768))
+    win.setFrameTopLeftPoint(NSPoint(x: area.minX + 5 + CGFloat(slot % 4) * area.width / 4,
+                                      y: area.maxY - 6 - CGFloat(slot / 4 % 5) * 28))
+}
+#endif
+win.makeKeyAndOrderFront(nil);win.makeFirstResponder(view)
 app.activate(ignoringOtherApps:true)
 proc.executableURL=URL(fileURLWithPath:CommandLine.arguments[1])
 proc.arguments=Array(CommandLine.arguments.dropFirst(2))
@@ -301,10 +416,7 @@ DispatchQueue.global(qos:.userInitiated).async {
         let x=integer(d[0..<4]),y=integer(d[4..<8])
         let w=x>>16==0 ? x&0xffff : x>>16,h=y>>16==0 ? y&0xffff : y>>16
         DispatchQueue.main.sync {
-            guard !handler.closed,let image=NSImage(data:d.dropFirst(20)) else{return}
-            if view.image == nil {fputs("APKSim window: frame received \(w)x\(h), backing \(win.backingScaleFactor)x, bounds \(view.bounds.size)\n",stderr)}
-            view.px=CGFloat(w);view.py=CGFloat(h);view.image=image
-            win.title="APKSim ARM64"
+            if !handler.closed { view.receive(d.dropFirst(20), width: w, height: h) }
         }
     }
     proc.waitUntilExit()

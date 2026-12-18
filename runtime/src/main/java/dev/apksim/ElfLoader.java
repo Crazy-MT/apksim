@@ -13,10 +13,22 @@ import java.util.zip.ZipFile;
 
 /** Loads the APK's Android .so files (native/elfloader.c) and connects them to Java's native methods. */
 final class ElfLoader {
-  private static final String ABI_DIR = "lib/" + HostOs.apkAbi() + "/";
+  private static final String ARM32 = dev.apksim.dex.ClassTranslator.ARM32;
+  private static final String ABI_DIR = "lib/" + (ARM32 == null ? HostOs.apkAbi() : ARM32) + "/";
   private static Path libDir;
 
   private ElfLoader() {}
+
+  // Called from the standalone guest's JNI_OnLoad adapter.
+  private static Class<?> resolveForRegistration(String internalName) {
+    try {
+      return Class.forName(internalName.replace('/', '.'), false, ElfLoader.class.getClassLoader());
+    } catch (ClassNotFoundException e) {
+      var error = new NoClassDefFoundError(internalName);
+      error.initCause(e);
+      throw error;
+    }
+  }
 
   /** The folder the APK's libraries were extracted to, once per process. */
   private static Path filesDir;
@@ -73,6 +85,7 @@ final class ElfLoader {
       while (entries.hasMoreElements()) {
         ZipEntry e = entries.nextElement();
         if (!e.getName().startsWith(ABI_DIR) || !e.getName().endsWith(".so")) continue;
+        if (ARM32 != null && e.getName().indexOf('/', ABI_DIR.length()) >= 0) continue;
         Path out = dir.resolve(e.getName().substring(ABI_DIR.length()));
         Path crc = dir.resolve(out.getFileName() + ".crc");
         String want = Long.toHexString(e.getCrc());
@@ -94,7 +107,35 @@ final class ElfLoader {
 
   }
 
-  static synchronized void load(String soName) {
+  // Some distributions use a zero/one-byte lib entry and unpack the real
+  // ELF on first run. Resolve only a unique same-name private file; never
+  // search shared storage or follow directory links.
+  private static Path unpacked(String soName) throws IOException {
+    var app = org.robolectric.RuntimeEnvironment.getApplication();
+    if (app == null) return null;
+    Path root = app.getDataDir().toPath().toRealPath();
+    Path found = null;
+    try (var paths = Files.find(root, 10, (p, a) -> a.isRegularFile() && a.size() >= 64
+        && p.getFileName().toString().equals(soName))) {
+      var it = paths.iterator();
+      while (it.hasNext()) {
+        Path file = it.next().toRealPath();
+        if (!file.startsWith(root)) continue;
+        try (InputStream in = Files.newInputStream(file)) {
+          byte[] b = in.readNBytes(20);
+          if (b.length != 20 || b[0] != 127 || b[1] != 'E' || b[2] != 'L' || b[3] != 'F'
+              || b[4] != 2 || b[5] != 1 || b[16] != 3 || b[17] != 0 || (b[18] & 255) != 183 || b[19] != 0) continue;
+        }
+        if (found != null) return null;
+        found = file;
+      }
+    }
+    return found;
+  }
+
+  static void load(String soName) { load(soName, null); }
+
+  static synchronized void load(String soName, Path requested) {
     // --skip-library NAME: the app's System.loadLibrary throws as for a library the APK lacks, which an SDK that
     // treats its native part as optional catches (a debug-only one that cannot load here, say). Only the app's own
     // loads: a library another one needs, or dlopens, still loads.
@@ -104,14 +145,43 @@ final class ElfLoader {
     try {
       Path dir = extracted();
       Path so = dir.resolve(soName);
+      // An APK can unpack its own ELF into its private data directory.
+      // Keep by-name loading for virtual Android paths and other runtimes.
+      if (dev.apksim.dex.ClassTranslator.DESKTOP && requested != null && requested.isAbsolute()
+          && Files.isRegularFile(requested) && soName.endsWith(".so")) {
+        var app = org.robolectric.RuntimeEnvironment.getApplication();
+        Path real = requested.toRealPath();
+        if (app != null && real.startsWith(app.getDataDir().toPath().toRealPath())) {
+          so = real;
+          dir = real.getParent();
+        }
+      }
       if (!Files.exists(so) && !reextracted) {  // gone from the folder since the marker was written? Once a process.
         reextracted = true;
         extractAll(dir);
       }
       if (!Files.exists(so)) throw new UnsatisfiedLinkError(ABI_DIR + soName + " is not in the APK");
+      if (dev.apksim.dex.ClassTranslator.DESKTOP && ARM32 == null && Files.size(so) <= 1) {
+        Path expanded = unpacked(soName);
+        if (expanded != null) {
+          so = expanded;
+          dir = expanded.getParent();
+          System.err.println("[apksim] using unpacked ELF " + soName);
+        }
+      }
       // --move-shared-data, read at each load (a warm launch's properties arrive after the standby booted).
       if (HostOs.MAC) nativeSetMoveSharedData(Boolean.getBoolean("apksim.moveSharedData"));
-      long handle = nativeLoad(so.toString(), dir.toString());
+      if (ARM32 != null) {
+        DesktopArm.load(so);
+        return;
+      }
+      long handle;
+      try {
+        handle = nativeLoad(so.toString(), dir.toString());
+      } catch (UnsatisfiedLinkError failure) {
+        if (dev.apksim.dex.ClassTranslator.DESKTOP) System.err.println("[apksim] failed loading " + soName + ": " + failure);
+        throw failure;
+      }
       bindJavaSymbols(handle);
     } catch (IOException e) {
       throw new UnsatisfiedLinkError(e.toString());

@@ -69,7 +69,10 @@ final class BackgroundWork {
 
   private void startServices() {
     Intent si;
-    while ((si = shadowOf(app).getNextStartedService()) != null) {
+    // A start callback may enqueue another start. On Android delivery is
+    // posted to the main queue, so other main-loop work gets a turn too.
+    int remaining = dev.apksim.dex.ClassTranslator.DESKTOP ? 4 : Integer.MAX_VALUE;
+    while (remaining-- > 0 && (si = shadowOf(app).getNextStartedService()) != null) {
       ComponentName c = si.getComponent();
       if (c == null) {
         ResolveInfo r = app.getPackageManager().resolveService(si, 0);
