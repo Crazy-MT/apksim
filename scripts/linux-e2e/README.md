@@ -89,3 +89,24 @@ For slow graphics under QEMU, set APKSIM_FLUTTER_SOFTWARE=1 to request software
 rendering with Impeller off via the launch intent. This is opt-in. A hybrid host or
 cached engine can ignore these FlutterActivity extras. The report records the
 request, not a detected renderer.
+
+## Preflight and diagnosis
+
+Keep skills/apksim/scripts in the checkout. The host wrapper requires Python 3.6+
+(standard library only). Use `scripts/linux-e2e/test.sh --preflight app.apk work/check-abi`
+to inspect an APK and local Docker images without launching a container. Every test also
+writes preflight.json with the APK hash, manifest and ELF header checks, ABI coverage,
+warnings and selected image ID. This does not establish runtime compatibility.
+
+APKSIM_MODE defaults to auto. A strict superset of bundled libraries wins, otherwise
+native wins. Set native or qemu-arm64 to constrain execution. APKSIM_IMAGES accepts
+space-separated local tags, overridden by a single APKSIM_IMAGE. The default tags under
+apksim-e2e are native, flutter-p0, x86-ci, local, arm-on-x86 and arm-ci. For amd64 GitLab
+application jobs set APKSIM_BUILD_QEMU=1 to build both job-specific images and select
+between them. No automatic replay.
+
+On failure, check diagnosis.json and JUnit. Only selected fields from the last 512 KiB
+of the engine log are exported. Categories are diagnostic hints. After a crash only
+earlier screenshots may be available. FAILURE_SCREEN=1 requests a best-effort extra
+screenshot. Protect reports as sensitive data. Run the offline checks with
+`python3 scripts/linux-e2e/tests/test_preflight.py`.

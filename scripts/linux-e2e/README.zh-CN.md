@@ -126,3 +126,18 @@ python3 scripts/linux-e2e/tests/flutter/check.py /path/to/probe.apk "work/semant
 云端 QEMU 如果显示滞后，可以用 APKSIM_FLUTTER_SOFTWARE=1 请求启动入口开启软件渲染、关闭 Impeller。默认关闭此选项。仅在入口读取 FlutterActivity 的 Intent 参数且引擎支持软件渲染时有效。预热引擎和混合应用可能忽略它。result.json 的 flutter_software_requested 记录请求，不能单独证明引擎采用了该模式。
 
 flutterScreen 使用进程内的 Surface 帧计数，检测最近一次 Flutter 操作之后是否有新帧，再观察帧更新直到画面短暂静止，原生模式最多观察两秒，QEMU 最多八秒。没有产生新画面的操作可能超时。视频、多窗口或异步加载会影响判断，仍需用 flutterVisible 断言预期状态，重要视觉验收还要核对截图。只需要当前静态画面时用 screen。
+
+## 兼容性预检和失败诊断
+
+宿主机还需 Python 3.6+ 标准库。保留仓库中的 skills/apksim/scripts 目录，CI 和 Skill 共用同一入口。单独预检不会启动容器或应用。
+
+```bash
+scripts/linux-e2e/test.sh --preflight app.apk work/check-abi
+APKSIM_MODE=auto scripts/linux-e2e/test.sh app.apk plan.json work/check-auto
+```
+
+实际运行会自动预检。preflight.json 记录 APK 哈希、Flutter 特征、各 ABI 库数量、缺少的库名、Docker 服务端架构和选中的镜像 ID。仅检查二进制清单头、库文件名和 ELF 头，无法保证 SDK、JNI 或页面行为。相同覆盖或库集合互有差异时优先原生，另一架构拥有严格更多的库且覆盖所有原生库名时选它。不会自动重试业务操作。
+
+默认查找 apksim-e2e 的 native、flutter-p0、x86-ci、local、arm-on-x86 和 arm-ci 标签。APKSIM_IMAGES 可限定候选标签列表（空格分隔），APKSIM_IMAGE 固定单个镜像，优先级最高。APKSIM_MODE 可设 native 或 qemu-arm64。GitLab 模板默认只构建当前作业的原生镜像，在 amd64 上设置 APKSIM_BUILD_QEMU=1 可额外构建本作业的 ARM64 兼容镜像并自动选择。构建和执行耗时可能增加。
+
+失败时检查 diagnosis.json 和 JUnit。运行器删除容器前从引擎日志末尾 512 KiB 提取异常类型、栈帧、信号等有限字段，不导出完整引擎日志。分类是排查线索。进程退出后可能只能看到之前显式保存的截图。FAILURE_SCREEN=1 可尝试额外截图。报告可能含业务信息，限制访问。运行 python3 scripts/linux-e2e/tests/test_preflight.py 可离线测试选择和诊断逻辑。

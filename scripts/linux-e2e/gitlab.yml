@@ -11,12 +11,19 @@
     - export APKSIM_IMAGE="apksim-e2e:${CI_JOB_ID}"
     - export tools="$APKSIM_DIR/scripts/linux-e2e"
     - '"$tools/build.sh"'
-    - '"$tools/test.sh" --self-test "work/e2e-reports/$CI_JOB_ID/selftest"'
+    - 'APKSIM_MODE=native "$tools/test.sh" --self-test "work/e2e-reports/$CI_JOB_ID/selftest"'
     - |
       if [ "${APKSIM_SELF_TEST_ONLY:-0}" != 1 ]; then
+        if [ "${APKSIM_BUILD_QEMU:-0}" = 1 ] && [ "$(docker version --format '{{.Server.Arch}}')" = amd64 ]; then
+          arm="apksim-e2e:${CI_JOB_ID}-arm"
+          APKSIM_BASE_IMAGE="$APKSIM_IMAGE" APKSIM_IMAGE="$arm" "$tools/arm-on-x86/build.sh"
+          export APKSIM_IMAGES="$APKSIM_IMAGE $arm"
+          unset APKSIM_IMAGE
+        fi
         "$tools/test.sh" "${APP_APK:?missing APK}" "${E2E_PLAN:?missing plan}" "work/e2e-reports/$CI_JOB_ID/app"
       fi
   after_script:
+    - if [ "${APKSIM_BUILD_QEMU:-0}" = 1 ]; then docker image rm "apksim-e2e:${CI_JOB_ID}-arm" >/dev/null 2>&1 || true; fi
     - docker image rm "apksim-e2e:${CI_JOB_ID}" >/dev/null || true
   artifacts:
     when: always

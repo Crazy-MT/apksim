@@ -31,6 +31,10 @@ if [[ -n $1 ]]; then
 fi
 rc=0
 docker start -a "$cid" || rc=$?
-docker cp "$cid:/reports/." "$3/"
+if (( rc != 0 )); then
+    python3 "$(dirname "$0")/diagnostics.py" "$cid" "$tmp/evidence.json" || true
+fi
+docker cp "$cid:/reports/." "$3/" || rc=2
+if [[ -s "$tmp/evidence.json" ]]; then mv -f "$tmp/evidence.json" "$3/engine-evidence.json"; fi
 [[ -s $3/junit.xml && -s $3/result.json ]] || { echo 'Runner did not produce reports' >&2; exit 2; }
 exit "$rc"

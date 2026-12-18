@@ -1,6 +1,6 @@
 ---
 name: apksim
-description: 使用 APKSim 在 Linux Docker 云主机运行 Android APK、Flutter 控件、原生页面或 WebView 的无头 E2E 验收。适用于 vip_ai_member、mspay_flutter、LiveApp 的 APK 冒烟、交互、截图和 JUnit 结果排查。需要真机、iOS 或仅做代码评审时不自动使用。
+description: 使用 APKSim 在 Linux Docker 云主机运行 Android APK、Flutter 控件、原生页面或 WebView 的无头 E2E 验收。适用于 vip_ai_member、mspay_flutter、LiveApp 的 APK 兼容性预检、自动选运行模式、冒烟、交互、截图、崩溃诊断和 JUnit 排查。需要真机、iOS 或仅做代码评审时不自动使用。
 ---
 
 # APKSim 自动化验收
@@ -11,10 +11,17 @@ description: 使用 APKSim 在 Linux Docker 云主机运行 Android APK、Flutte
 runner="${CODEX_HOME:-$HOME/.codex}/skills/apksim/scripts/run.py"
 python3 "$runner" --doctor
 python3 "$runner" --flutter-demo
+python3 "$runner" --preflight --apk "$APK"
 python3 "$runner" --apk "$APK" --plan "$PLAN" --profile hd
 ```
 
-按任务选择命令。doctor 检查镜像和示例包，flutter-demo 运行独立 Flutter 示例，--self-test 检查内置原生页面及 WebView。指定应用时使用 --apk 和 --plan，报告不能用示例结果替代。默认复用 apksim-e2e:flutter-p0，在 x86_64 云主机上用 QEMU 执行 ARM64。可用 --image 指定已安装的其他兼容镜像。--software 可请求 FlutterActivity 软件渲染，混合应用可能忽略。
+按任务选择命令。doctor 检查镜像和示例包，flutter-demo 运行独立 Flutter 示例，--self-test 检查内置原生页面及 WebView。指定应用时使用 --apk 和 --plan，报告不能用示例结果替代。--software 可请求 FlutterActivity 软件渲染，混合应用可能忽略。
+
+## 预检与诊断
+
+- 仅检查兼容性时用 --preflight --apk，读取包与本地 Docker 镜像，不启动应用。运行用例时自动预检。核对 preflight.json 的 sha256、libraries、usable_abis、missing_vs_union、warnings 和 selected。预检通过仅表示有匹配的架构与镜像，不能证明能启动或通过验收。
+- 默认 --mode auto。在可用的 64 位架构中优先原生，另一架构的库名集合严格包含原生集合时优先库更全的一侧。可用 --mode native、--mode qemu-arm64 或 --image 限定已安装的镜像。自动模式不拉镜像、不重复执行用例。缺镜像时先查 --doctor，32 位包需另取兼容构建。
+- 失败先看 diagnosis.json 的 category、index、step、exceptions、frames、hint 和 screenshots，再核对 result.json、junit.xml 与 preflight.json。区分 JNI、Java 异常、原生信号、ANR、内存、超时及普通断言。证据不足时说明无法确定根因。进程已退出时可能只有前序截图。不要自动重放登录、短信或支付。--failure-screen 0 关闭失败时额外截图。
 
 ## 执行
 
